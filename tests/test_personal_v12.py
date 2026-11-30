@@ -414,18 +414,74 @@ def test_after_close_list_is_for_the_next_session_with_placeable_orders(tmp_path
     assert plan["ts_code"] == "600000.SH" and "限价 ≤ 8" in plan["next_step"] and "200 股" in plan["next_step"]
 
 
-def test_intraday_list_uses_last_close_and_reminds_after_close_only(tmp_path, offline_qfq, monkeypatch):
+def test_intraday_list_uses_last_close_without_plan_reminders(tmp_path, offline_qfq, monkeypatch):
     day = offline_qfq["trade_date"].iloc[-1]
     _session(monkeypatch, "盘中", "20261118")
     runtime = _make_runtime(tmp_path)
     today = _call("GET", "/personal/today", runtime)[1]["data"]
     assert today["mode"] == "today" and today["title"] == "今日执行单"
     assert "盘中不必盯盘" in today["notice"] and today["basis_date"] == day
-    assert [a["kind"] for a in today["actions"]] == ["reminder"]  # never planned
+    assert [a["kind"] for a in today["actions"]] == ["none"]  # planning is optional: no nagging
+    assert today["live"] is None  # the offline quote cache has nothing for that day
     _session(monkeypatch, "盘后", day)
     PlanStore(tmp_path).save({"date": "20260101", "candidates": []})
     actions = _call("GET", "/personal/today", runtime)[1]["data"]["actions"]
-    assert [a["title"] for a in actions] == ["保存明日计划"]
+    assert [a["kind"] for a in actions] == ["none"]
+
+
+def test_live_note_compares_the_live_price_with_each_order():
+    from backend.personal.service import live_note
+
+    stop = {"kind": "hold", "order": {"side": "stop", "price": 10.0}}
+    assert live_note(stop, None) is None
+    safe = live_note(stop, {"price": 11.5, "pct_chg": 1.234})
+    assert safe["level"] == "info" and safe["text"] == "现价 11.50（+1.2%），离止损还有 15%" and not safe["urgent"]
+    near = live_note(stop, {"price": 10.2, "pct_chg": -3.0})
+    assert near["level"] == "warn" and "离止损只差 2.0%" in near["text"] and not near["urgent"]
+    hit = live_note(stop, {"price": 9.9, "pct_chg": -6.0})
+    assert hit["level"] == "danger" and hit["urgent"] and "已跌破止损 10.00" in hit["text"]
+    buy = {"kind": "buy", "order": {"side": "buy", "limit": 20.4}}
+    assert live_note(buy, {"price": 20.1, "open": 20.0})["level"] == "ok"
+    high = live_note(buy, {"price": 21.0, "open": 20.2})
+    assert high["level"] == "warn" and "不追高" in high["hint"]
+    gap = live_note(buy, {"price": 20.3, "open": 20.6})
+    assert gap["level"] == "muted" and gap["text"] == "开盘 20.60 高于限价 20.40" and "今天不买" in gap["hint"]
+    sell = live_note({"kind": "sell", "order": {"side": "sell"}}, {"price": 8.0, "pct_chg": -2.0})
+    assert sell["level"] == "danger" and sell["text"] == "现价 8.00（-2.0%）"
+
+
+def test_intraday_today_shows_live_prices_and_promotes_a_broken_stop(tmp_path, monkeypatch):
+    closes = list(np.linspace(10, 30, 140))  # steep enough to stay well above the stop
+    frame = bars(closes, start="2026-05-01")
+    day = frame["trade_date"].iloc[-1]
+    monkeypatch.setattr("backend.data.providers.tencent.fetch_qfq_daily", lambda code, **kw: frame.copy())
+    monkeypatch.setattr("backend.personal.service.evaluation_day", lambda runtime: day)
+    _session(monkeypatch, "盘中", "20261130")
+    runtime = _make_runtime(tmp_path)
+    _call("POST", "/personal/watchlist/hold", runtime,
+          {"ts_code": "000001.SZ", "cost": 25.0, "entry_date": frame["trade_date"].iloc[120], "shares": 100})
+    seen = {}
+
+    def quotes(day_, codes, price=30.5):
+        seen["day"], seen["codes"] = day_, set(codes)
+        return {"000001.SZ": {"price": price, "pct_chg": 1.0, "open": 30.2}}, {"quote_time": "13:44:42",
+                                                                             "age_seconds": 20.0, "stale": False}
+
+    monkeypatch.setattr("backend.personal.service._live_quotes", quotes)
+    today = _call("GET", "/personal/today", runtime)[1]["data"]
+    assert seen == {"day": "20261130", "codes": {"000001.SZ"}}
+    assert today["live"] == {"quote_time": "13:44:42", "age_seconds": 20.0, "stale": False, "day": "20261130"}
+    assert "实时价 13:44:42（自动更新）" in today["hero"]["day_line"]
+    hold = next(a for a in today["actions"] if a["ts_code"] == "000001.SZ")
+    assert hold["kind"] == "hold" and hold["live"]["text"].startswith("现价 30.50（+1.0%），离止损还有")
+    assert today["hero"]["headline"] == "不用操作"
+    monkeypatch.setattr("backend.personal.service._live_quotes", lambda d, c: quotes(d, c, price=1.0))
+    today = _call("GET", "/personal/today", runtime)[1]["data"]
+    first = today["actions"][0]
+    assert first["ts_code"] == "000001.SZ" and first["live"]["urgent"] and first["live"]["level"] == "danger"
+    assert today["hero"]["headline"] == "要做 1 件事" and today["hero"]["holds_line"] == ""
+    _session(monkeypatch, "盘后", day)
+    assert _call("GET", "/personal/today", runtime)[1]["data"]["live"] is None  # after the close: no live prices
 
 
 def test_exit_signal_comes_first_and_holdings_get_stop_orders(tmp_path, monkeypatch):
@@ -674,3 +730,28 @@ def test_today_has_a_one_line_conclusion_and_plain_instructions(tmp_path, offlin
     assert buy["sub"].startswith(f"开盘高于 {limit:,.2f} 就不买")
     empty = _call("GET", "/personal/today", _make_runtime(tmp_path / "fresh"))[1]["data"]
     assert empty["setup"] is True
+
+
+def test_live_quotes_only_use_todays_snapshot_and_flag_old_ones(monkeypatch):
+    from backend.market.quote_service import QuoteMeta
+    from backend.personal.service import _live_quotes
+
+    frame = pd.DataFrame([{"ts_code": "000001.SZ", "price": 12.5, "pct_chg": 1.0, "open": 12.3, "high": 12.6,
+                           "low": 12.2, "pre_close": 12.37},
+                          {"ts_code": "600000.SH", "price": 0.0, "pct_chg": None, "open": None, "high": None,
+                           "low": None, "pre_close": 8.0}])
+    meta = QuoteMeta(source="tencent", quote_date="20261130", quote_time="13:44:42", age_seconds=45.0,
+                     is_stale=True, status="stale", rows=2)
+
+    class Service:
+        def get(self):
+            return frame, meta
+
+    monkeypatch.setattr("backend.market.quote_service.get_quote_service", lambda: Service())
+    quotes, info = _live_quotes("20261130", {"000001.SZ", "600000.SH"})
+    assert set(quotes) == {"000001.SZ"}  # a suspended stock with no price is left out
+    assert quotes["000001.SZ"]["price"] == 12.5 and quotes["000001.SZ"]["open"] == 12.3
+    assert info == {"quote_time": "13:44:42", "age_seconds": 45.0, "stale": False}  # a normal refresh lag
+    meta.age_seconds = 300.0
+    assert _live_quotes("20261130", {"000001.SZ"})[1]["stale"] is True
+    assert _live_quotes("20261127", {"000001.SZ"}) == ({}, None)  # yesterday's snapshot is not live

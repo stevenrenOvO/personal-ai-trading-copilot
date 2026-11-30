@@ -67,8 +67,14 @@ def test_navigation_keeps_daily_and_research_pages_on_top():
     nav = HTML[HTML.index('<nav id="tabs"'):HTML.index('</nav>')]
     main = nav[:nav.index('id="more-menu"')]
     assert [m for m in re.findall(r'>([^<>]+)</button>', main) if m.strip()] == [
-        "今日", "我的股票", "计划", "市场", "机会", "涨停", "复盘", "更多 ▾"]
+        "今日", "我的股票", "总览", "市场", "机会", "涨停", "更多 ▾"]
     more = nav[nav.index('id="more-menu"'):]
-    for label in ("设置", "总览", "回测", "AI 助手", "策略健康"):
+    for label in ("计划", "复盘", "设置", "回测", "AI 助手", "策略健康"):
         assert f">{label}</button>" in more, label
     assert 'id="td-market"' in HTML and "renderPulse(" in SCRIPT
+
+
+def test_remove_asks_once_more_and_short_term_is_labelled():
+    assert "确定移除？再点一次" in SCRIPT and "b.dataset.armed" in SCRIPT
+    assert "短线涨停接力" in HTML and "波段规则" in HTML and "markShortTerm(" in SCRIPT
+    assert "输入股票或 ETF 名称" in HTML

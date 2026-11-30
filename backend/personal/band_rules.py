@@ -86,6 +86,7 @@ def evaluate(
     params: BandParams = BandParams(),
     last_week_complete: Optional[bool] = None,
     position: Optional[dict[str, Any]] = None,
+    price_digits: int = 2,
 ) -> dict[str, Any]:
     """Evaluate entry (and, with ``position``, exit) rules on daily bars.
 
@@ -175,7 +176,7 @@ def evaluate(
     ma_info = {"ma21": _r(ma_last, 3), "close": _r(last_close, 3),
                "distance_pct": _r(last_close / ma_last - 1, 4), "below_streak": below_streak,
                "effective_break": broken,
-               "suggested_stop": _r(ma_last * (1 - p.break_buffer), 2)}
+               "suggested_stop": _r(ma_last * (1 - p.break_buffer), price_digits)}
 
     conditions = [
         {"key": "weekly", "label": "周收盘在上升的13周均线之上", "passed": weekly_ok,
@@ -211,11 +212,12 @@ def evaluate(
     out.update(entry=entry, conditions=conditions, weekly=weekly_info, macd=macd_info, ma=ma_info)
 
     if position:
-        out["exit"] = _exit(frame, close, ma_info, position, p)
+        out["exit"] = _exit(frame, close, ma_info, position, p, price_digits)
     return out
 
 
-def _exit(frame: pd.DataFrame, close: pd.Series, ma_info: dict, position: dict, p: BandParams) -> dict:
+def _exit(frame: pd.DataFrame, close: pd.Series, ma_info: dict, position: dict, p: BandParams,
+          digits: int = 2) -> dict:
     entry_date = str(position.get("entry_date") or "")
     entry_price = float(position["entry_price"])
     dates = frame["trade_date"].astype(str)
@@ -254,8 +256,8 @@ def _exit(frame: pd.DataFrame, close: pd.Series, ma_info: dict, position: dict, 
         stop = ma_info["suggested_stop"]
     return {"verdict": verdict, "rule": rule, "cost_adjusted": _r(cost, 3), "close": _r(last, 3),
             "profit_pct": _r(profit, 4), "max_profit_pct": _r(max_profit, 4),
-            "highest_close": _r(high, 3), "trailing_mode": trailing, "stop": _r(stop, 2),
-            "trailing_stop": _r(trail_stop, 2), "note": "；".join(n for n in (note, window_note) if n) or None}
+            "highest_close": _r(high, 3), "trailing_mode": trailing, "stop": _r(stop, digits),
+            "trailing_stop": _r(trail_stop, digits), "note": "；".join(n for n in (note, window_note) if n) or None}
 
 
 def _fresh_exit(close: pd.Series, ma_info: dict, cost: float, p: BandParams) -> dict:

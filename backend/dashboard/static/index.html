@@ -143,6 +143,27 @@
     .add-row { display:flex; gap:8px; margin-top:12px; }
     .add-row input { flex:1; min-width:0; }
     .empty { padding:6px 0; color:var(--muted); }
+    .todo-live { font-size:13px; margin-top:6px; padding:6px 10px; border-radius:8px; background:var(--panel2); color:var(--text-2); }
+    .todo-live.lv-danger { color:var(--danger); } .todo-live.lv-ok { color:var(--accent); } .todo-live.lv-warn { color:var(--warn); }
+    .stat-tiles { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:8px; margin-top:12px; }
+    .stat-tile { background:var(--panel2); border-radius:var(--radius-sm); padding:10px 12px; min-width:0; }
+    .stat-tile .pulse-v { display:block; }
+    .delta-up { color:var(--danger); } .delta-down { color:var(--accent); }
+    details.fold { margin-top:14px; }
+    details.fold > summary { cursor:pointer; color:var(--text-2); padding:8px 2px; }
+    .opp { border-bottom:1px solid var(--line-soft); }
+    .opp:last-child { border-bottom:0; }
+    .opp-right { display:flex; align-items:center; gap:8px; flex:none; }
+    .opp-score { font-size:17px; font-weight:650; min-width:28px; text-align:right; }
+    .opp-detail { padding:0 0 12px; }
+    .opp-detail .card { margin:0; }
+    .opp-more { margin-top:10px; }
+    .mine { font-size:12px; color:var(--warn); }
+    .two-ways { margin-top:8px; font-size:13px; color:var(--text-2); background:var(--panel2); border-radius:8px; padding:8px 10px; }
+    .stock-opp:empty { display:none; }
+    .stock-opp { font-size:12px; margin:2px 0 4px; }
+    .opps-list > .card + .card { margin-top:12px; }
+    @media (max-width:720px) { .stat-tiles { grid-template-columns:repeat(2, minmax(0,1fr)); } }
     .pulse { margin-top:12px; }
     .pulse:empty { display:none; }
     .pulse-head { display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap; font-size:13px; color:var(--text-2); margin:0 2px 6px; }
@@ -285,17 +306,17 @@
   <nav id="tabs" aria-label="功能导航">
     <button data-tab="account" data-pane="today" class="active">今日</button>
     <button data-tab="account" data-pane="watch">我的股票</button>
-    <button data-tab="account" data-pane="plan">计划</button>
     <span class="divider"></span>
+    <button data-tab="dashboard">总览</button>
     <button data-tab="market">市场</button>
     <button data-tab="opportunities">机会</button>
     <button data-tab="board">涨停</button>
-    <button data-tab="review">复盘</button>
     <button type="button" id="more-toggle" class="more-toggle" aria-expanded="false" aria-controls="more-menu">更多 ▾</button>
     <div id="more-menu" class="more-menu" hidden>
+      <button data-tab="account" data-pane="plan">计划</button>
+      <button data-tab="review">复盘</button>
       <button data-tab="account" data-pane="settings">设置</button>
       <span class="divider"></span>
-      <button data-tab="dashboard">总览</button>
       <button data-tab="backtest">回测</button>
       <button data-tab="ai">AI 助手</button>
       <button data-tab="health">策略健康</button>
@@ -324,15 +345,18 @@
     </section>
 
     <section id="market" class="section">
-      <div class="banner" id="market-scope"></div>
-      <div class="grid" id="market-grid"></div>
-      <div class="card" style="margin-top:16px;"><h3>影响因素</h3><div id="market-factors"></div></div>
-      <div class="card" style="margin-top:16px;"><h3>情绪周期判定（为什么是当前阶段）</h3><div id="emotion-detail"></div></div>
+      <div id="market-summary"></div>
+      <details class="fold" id="market-more"><summary>详细指标、影响因素和情绪周期判定 ▸</summary>
+        <div class="banner" id="market-scope"></div>
+        <div class="grid" id="market-grid"></div>
+        <div class="card" style="margin-top:16px;"><h3>影响因素</h3><div id="market-factors"></div></div>
+        <div class="card" style="margin-top:16px;"><h3>情绪周期判定（为什么是当前阶段）</h3><div id="emotion-detail"></div></div>
+      </details>
     </section>
 
     <section id="opportunities" class="section">
-      <div class="banner" id="opps-scope"></div>
-      <div class="grid" id="opps-grid"></div>
+      <div id="opps-scope"></div>
+      <div id="opps-grid" class="opps-list"></div>
     </section>
 
     <section id="board" class="section">
@@ -388,7 +412,7 @@
       <div class="pane" id="pane-watch">
         <div class="card">
           <div id="wl-view" class="muted">加载中…</div>
-          <div class="add-row"><input id="wl-code" placeholder="输入股票名称，如 贵州茅台" aria-label="添加股票"><button id="wl-add">添加</button></div>
+          <div class="add-row"><input id="wl-code" placeholder="输入股票或 ETF 名称，如 贵州茅台、沪深300ETF" aria-label="添加股票"><button id="wl-add">添加</button></div>
           <div id="wl-result" class="muted request-result" role="status"></div>
         </div>
         <details class="card" id="pc-box">
@@ -791,7 +815,65 @@
           : empty(historicalOnly ? '请选择已有数据的交易日查看历史机会' : plan.attack_note || '今日无高质量机会，建议等待'));
     }
 
+    // ---- 市场一句话：盘中看今天的实时行情，收盘后看所选日；都和前一个交易日比 ----
+    const LIVE_PHASES = ['集合竞价', '开盘前', '盘中', '午间休市'];
+    function liveMarketDay() {
+      const snap = dateKey(latestDateInfo.snapshot_date);
+      return LIVE_PHASES.includes(latestDateInfo.phase) && snap && snap === currentSessionDay ? snap : '';
+    }
+    function previousDay(d) {
+      const days = Object.keys(dateAvailability).filter(k => k < d && dateAvailability[k].complete !== false).sort();
+      return days.length ? days[days.length - 1] : '';
+    }
+    function marketVerdict(m) {
+      const total = (m.advance_count || 0) + (m.decline_count || 0) + (m.flat_count || 0);
+      const up = total ? (m.advance_count || 0) / total : null;
+      const tried = (m.limit_up_count || 0) + (m.broken_count || 0);
+      const brokenRate = tried ? (m.broken_count || 0) / tried : null;
+      const breadth = up == null ? '' : up >= 0.7 ? '普涨' : up >= 0.55 ? '多数股票上涨' : up > 0.45 ? '涨跌各半'
+        : up > 0.3 ? '多数股票下跌' : '普跌';
+      const boards = brokenRate == null ? '' : brokenRate >= 0.35 ? '炸板偏多，追涨要小心'
+        : brokenRate <= 0.2 ? '涨停封得住，短线情绪好' : '涨停封板一般';
+      return {up, brokenRate, line: [breadth, boards].filter(Boolean).join('，')};
+    }
+    function renderMarketSummary(r, p, day, base, live) {
+      if (!confirmedFor(r, day) || !r.data || ['数据不足', '数据准备中', '当日数据准备中'].includes(r.data.state)) {
+        return `<div class="card">${empty(live ? '盘中行情还没准备好，稍后点「刷新」' : '这天的行情还没确认，换一个交易日看看')}</div>`;
+      }
+      const m = r.data, prev = p && confirmedFor(p, base) ? p.data : null;
+      const v = marketVerdict(m), pv = prev ? marketVerdict(prev) : null;
+      const delta = (a, b) => {
+        if (a == null || b == null) return '';
+        const dv = a - b;
+        return `<span class="${dv > 0 ? 'delta-up' : dv < 0 ? 'delta-down' : ''}">${dv > 0 ? '+' : ''}${num(dv)}</span>`;
+      };
+      const rateDelta = (a, b) => {
+        if (a == null || b == null) return '';
+        const dv = Math.round((a - b) * 100);
+        return `<span class="${dv > 0 ? 'delta-up' : dv < 0 ? 'delta-down' : ''}">${dv > 0 ? '+' : ''}${dv} 个点</span>`;
+      };
+      const vs = prev ? '比前一天 ' : '';
+      const stat = (k, v, sub) => `<div class="stat-tile"><span class="pulse-k">${esc(k)}</span><span class="pulse-v">${v}</span><span class="pulse-s">${sub}</span></div>`;
+      const count = (x) => x == null ? '—' : num(x);
+      const source = live ? `盘中实时 ${esc((r.meta || {}).quote_time || '')}（刷新页面更新）` : `${esc(dateTextOf(day))} 收盘`;
+      return `<div class="card hero"><div class="muted">${source}${prev ? ` · 对比 ${esc(dateTextOf(base))} 收盘` : ''}</div>`
+        + `<div class="hero-title">${esc(m.state || '—')}</div><div class="hero-market">${esc(v.line || '')}</div>`
+        + `<div class="stat-tiles">`
+        + stat('上涨家数', count(m.advance_count), prev ? vs + delta(m.advance_count, prev.advance_count) : `下跌 ${count(m.decline_count)} 家`)
+        + stat('涨停', count(m.limit_up_count), prev ? vs + delta(m.limit_up_count, prev.limit_up_count) : '')
+        + stat('跌停', count(m.limit_down_count), prev ? vs + delta(m.limit_down_count, prev.limit_down_count) : '')
+        + stat('炸板率', v.brokenRate == null ? '—' : pct(v.brokenRate, 0), prev && pv ? vs + rateDelta(v.brokenRate, pv.brokenRate) : '')
+        + `</div></div>`;
+    }
+    async function loadMarketSummary(d) {
+      const live = liveMarketDay(), day = live || d;
+      const base = live ? (latestCompleteDate && latestCompleteDate < day ? latestCompleteDate : previousDay(day)) : previousDay(day);
+      const [r, p] = await Promise.all([apiGet(`/market/state?date=${day}`), base ? apiGet(`/market/state?date=${base}`) : null]);
+      if (date() !== d) return;
+      $('market-summary').innerHTML = renderMarketSummary(r, p, day, base, !!live);
+    }
     async function loadMarket(d) {
+      loadMarketSummary(d);
       const ticket = beginLoad('market', d);
       const [r, er] = await Promise.all([
         apiGet(`/market/state?date=${d}`),
@@ -832,8 +914,9 @@
       const ticket = beginLoad('opportunities', d);
       // Step 4 chain only: the 20-day breakout baseline is no longer the main
       // opportunity source (it stays available at /opportunities for reference).
-      const r = await apiGet(`/opportunities/plan?date=${d}`);
+      const [r, w] = await Promise.all([apiGet(`/opportunities/plan?date=${d}`), apiGet('/personal/watchlist/status')]);
       if (!finishLoad(ticket)) return;
+      myStocks = Object.fromEntries(((w && w.ok && w.data && w.data.items) || []).map(s => [s.ts_code, s]));
       if (!r.ok) { $('opps-grid').innerHTML = errorBox(r.error); $('opps-scope').textContent = ''; return; }
       if (!confirmedFor(r, d)) {
         $('opps-scope').innerHTML = freshness(r.meta) + `<b>${esc((r.meta || {}).error || missingDayText(r, d))}</b>`;
@@ -893,14 +976,52 @@
 
       const top = plans.filter(p => p.tier !== 'C');
       const rest = plans.filter(p => p.tier === 'C');
+      const tiers = plan.tier_counts || {};
+      oppView = {top, rest, card};
       $('opps-scope').innerHTML = freshness(r.meta)
-        + `<div class="card">${head}</div>`
-        + `<div class="banner">A/B/C 只是<b>优先级</b>，不等于买入建议；「可执行」只表示日线条件已满足、
-           执行在 <b>T+1 开盘</b>（若开盘已在涨停价则视为无法买入）——<b>可执行 ≠ 应该买</b>。
-           当前无分钟数据/竞价/封单量，相关条件一律标注「未接入」。</div>`;
-      $('opps-grid').innerHTML = (top.length ? top.map(card).join('') : empty(plan.attack_note || '今日无高质量机会，建议等待'))
-        + (rest.length ? `<details class="card"><summary>C 级（低优先级 / 环境不允许）共 ${rest.length} 只，展开查看</summary>${rest.slice(0, 30).map(card).join('')}</details>` : '');
+        + `<div class="card hero"><div class="muted">依据 ${esc(dateTextOf((r.meta && r.meta.as_of) || plan.date))} 收盘 · 下一交易日开盘执行</div>`
+        + `<div class="hero-title">${plan.can_attack ? '可以进攻' : '不进攻，先观望'}</div>`
+        + `<div class="hero-market">情绪阶段「${esc(plan.stage || '—')}」`
+        + (plan.can_attack ? ` · 最多新开 ${esc(plan.max_new_positions ?? '—')} 只 · 总仓位上限 ${plan.total_exposure_cap != null ? pct(plan.total_exposure_cap, 0) : '—'}` : '')
+        + `</div><div class="muted hero-basis">A 级 ${tiers.A || 0} 只 · B 级 ${tiers.B || 0} 只 · C 级 ${tiers.C || 0} 只 · 点一行看详细评分</div>`
+        + `<div class="two-ways">这里是<b>短线涨停接力</b>：只看最近几天的强势和板块热度。「我的股票」用的是你的<b>波段规则</b>，先看中期趋势。两套方法结论可能相反，例如下跌趋势里的连板反弹。</div>`
+        + `<details><summary class="muted">说明与判定依据</summary>${head}<div class="muted" style="margin-top:6px;">A/B/C 只是优先级，不等于买入建议；`
+        + `「可执行」只表示日线条件已满足，执行在下一交易日（T+1）开盘，开盘已在涨停价视为买不到——可执行 ≠ 应该买。分钟数据、竞价、封单量未接入。</div></details></div>`;
+      $('opps-grid').innerHTML = `<div class="card">`
+        + (top.length ? top.slice(0, OPP_FIRST).map((p, i) => oppRow(p, 'top', i)).join('')
+          + (top.length > OPP_FIRST ? `<div id="opp-rest"></div><button class="btn-ghost btn-sm opp-more" data-opp-more="1">显示全部 ${top.length} 只</button>` : '')
+          : empty(plan.attack_note || '今日无高质量机会，建议等待'))
+        + `</div>`
+        + (rest.length ? `<details class="card fold"><summary>C 级（低优先级 / 环境不允许）${rest.length} 只</summary>${rest.map((p, i) => oppRow(p, 'rest', i)).join('')}</details>` : '');
     }
+    const OPP_FIRST = 10;
+    let myStocks = {};
+    let oppView = {top: [], rest: [], card: () => ''};
+    function oppRow(p, group, i) {
+      const level = p.tier === 'A' ? 'ok' : p.tier === 'B' ? 'warn' : 'muted';
+      const sector = String(p.sector || '').replace(/^[A-Z]\d+/, '');
+      const facts = [p.opportunity_type, p.board_height ? `${p.board_height} 板` : '', p.role, sector, p.state].filter(Boolean).join(' · ');
+      const mine = myStocks[p.ts_code];
+      const band = mine ? `<span class="mine">我的股票 · 波段规则：${esc(mine.word || mine.entry || '')}${mine.fact ? '（' + esc(mine.fact) + '）' : ''}</span>` : '';
+      return `<div class="opp"><button class="stock-row" data-opp="${group}:${i}"><span class="stock-name"><b>${esc(p.name || p.ts_code)}</b>`
+        + `<span class="muted">${esc(facts)}</span>${band}</span><span class="opp-right">${chip(p.tier + ' 级', level)}<span class="opp-score">${esc(p.score)}</span></span></button>`
+        + `<div class="opp-detail" hidden></div></div>`;
+    }
+    $('opps-grid').onclick = (ev) => {
+      const b = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+      if (!b) return;
+      if (b.dataset.oppMore) {
+        $('opp-rest').innerHTML = oppView.top.slice(OPP_FIRST).map((p, i) => oppRow(p, 'top', i + OPP_FIRST)).join('');
+        b.remove();
+        return;
+      }
+      if (!b.dataset.opp) return;
+      const [group, i] = b.dataset.opp.split(':');
+      const p = (oppView[group] || [])[Number(i)], box = b.parentElement.querySelector('.opp-detail');
+      if (!p || !box) return;
+      if (!box.innerHTML) box.innerHTML = oppView.card(p);
+      box.hidden = !box.hidden;
+    };
 
     async function loadBoard(d) {
       const ticket = beginLoad('board', d);
@@ -1491,6 +1612,7 @@
     const todayKey = () => { const d = new Date(); return `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}`; };
     const dayText = (d) => d ? `${String(d).slice(0,4)}-${String(d).slice(4,6)}-${String(d).slice(6,8)}` : '—';
     const fixed = (x, d = 2) => (x == null || x === '') ? '—' : Number(x).toFixed(d);
+    const priceDigits = (code) => /^(5\d{5}\.SH|1[568]\d{4}\.SZ)$/.test(String(code || '')) ? 3 : 2;
     const chip = (text, level) => `<span class="chip chip-${level || 'muted'}">${esc(text)}</span>`;
     const ENTRY_CLASS = {'买点：金叉放量':'ok', '等待金叉':'warn', '金叉未放量':'warn', '周线符合，等待日线信号':'info', '跌破21日线':'danger', '周线不符合':'muted', '数据不足':'muted'};
     const stockLabel = (x) => [x.name, x.ts_code].filter(Boolean).join(' ');
@@ -1576,7 +1698,9 @@
     const ACTION_WORD = {sell:['该卖了', 'danger'], near_stop:['留意', 'warn'], plan_exit:['按计划', 'warn'],
       plan:['计划', 'info'], reminder:['提醒', 'warn'], none:['', 'muted']};
     let lastToday = null;
+    const isUrgent = (t) => !!(t && t.live && t.live.urgent);
     function todoWord(t) {
+      if (isUrgent(t)) return ['该卖了', 'danger'];
       if (t.kind === 'buy') return t.level === 'ok' ? ['可以买', 'ok'] : ['买不了', 'muted'];
       return ACTION_WORD[t.kind] || ['', 'muted'];
     }
@@ -1589,13 +1713,14 @@
       }
       const b = [];
       if ((t.kind === 'buy' || t.kind === 'plan') && t.order) b.push('<button class="btn-sm" data-act="bought">已买入</button>');
-      if (t.kind === 'sell' || t.kind === 'plan_exit') b.push('<button class="btn-sm" data-act="sold">已卖出</button>');
+      const selling = t.kind === 'sell' || t.kind === 'plan_exit' || isUrgent(t);
+      if (selling) b.push('<button class="btn-sm" data-act="sold">已卖出</button>');
       if (t.kind === 'near_stop' && t.order) b.push('<button class="btn-ghost btn-sm" data-act="done">已设止损</button>');
       if (t.check && t.ts_code && !t.order) b.push('<button class="btn-ghost btn-sm" data-act="check">能买吗？</button>');
       if (t.kind === 'reminder' && !t.ts_code) b.push('<button class="btn-ghost btn-sm" data-act="plan">去写计划</button>');
       if (t.kind === 'reminder' && t.ts_code) b.push('<button class="btn-ghost btn-sm" data-act="stocks">去补填</button>');
       if (t.kind === 'buy' || t.kind === 'plan') b.push('<button class="btn-ghost btn-sm" data-act="skip">不买了</button>');
-      if (t.kind === 'sell' || t.kind === 'plan_exit') b.push('<button class="btn-ghost btn-sm" data-act="skip">暂不卖</button>');
+      if (selling) b.push('<button class="btn-ghost btn-sm" data-act="skip">暂不卖</button>');
       return b.join('');
     }
     function todoForms(t) {
@@ -1606,7 +1731,7 @@
         + `<input data-f="shares" inputmode="numeric" placeholder="股数" value="${esc(o.shares ?? '')}">`
         + `<input data-f="date" inputmode="numeric" placeholder="日期 YYYYMMDD" value="${todayKey()}">`
         + `<button class="btn-sm" data-act="bought-save">保存</button></div>`;
-      if (t.kind === 'sell' || t.kind === 'plan_exit') html += `<div class="act-form" data-form="sold" hidden><span class="muted">卖掉了</span>`
+      if (t.kind === 'sell' || t.kind === 'plan_exit' || isUrgent(t)) html += `<div class="act-form" data-form="sold" hidden><span class="muted">卖掉了</span>`
         + `<input data-f="price" inputmode="decimal" placeholder="成交价（可不填）">`
         + `<input data-f="date" inputmode="numeric" placeholder="日期 YYYYMMDD" value="${todayKey()}">`
         + `<button class="btn-sm" data-act="sold-save">保存</button></div>`;
@@ -1619,9 +1744,14 @@
         + `<div class="todo-head"><span class="todo-title">${esc(t.headline || t.title)}</span>${word ? chip(word, level) : ''}</div>`
         + `<div class="todo-main">${esc(t.instruction || t.next_step)}</div>`
         + (t.sub ? `<div class="todo-sub">${esc(t.sub)}</div>` : '')
+        + liveLine(t)
         + `<div class="todo-foot"><button class="linkish" data-act="why">为什么 ▸</button><span class="act-btns">${todoButtons(t)}</span></div>`
         + `<div class="todo-why" hidden>${esc(t.detail)}<br>${esc(t.next_step)}</div>`
         + todoForms(t) + `</div>`;
+    }
+    function liveLine(t) {
+      const l = t.live;
+      return l ? `<div class="todo-live lv-${esc(l.level)}">${esc(l.text)}${l.hint ? ' · ' + esc(l.hint) : ''}</div>` : '';
     }
     function renderSetup() {
       return `<div class="card setup"><div class="setup-title">先花 2 分钟设置一下</div>`
@@ -1632,23 +1762,25 @@
     function renderToday(x) {
       const h = x.hero || {};
       const actions = x.actions || [];
-      const todos = actions.map((t, i) => [t, i]).filter(([t]) => t.kind !== 'hold' && t.kind !== 'none');
-      const holds = actions.filter(t => t.kind === 'hold');
+      const todos = actions.map((t, i) => [t, i]).filter(([t]) => (t.kind !== 'hold' && t.kind !== 'none') || isUrgent(t));
+      const holds = actions.filter(t => t.kind === 'hold' && !isUrgent(t));
       const hero = `<div class="muted">${esc(h.day_line || '')}</div>`
         + `<div class="hero-title">${esc(h.headline || '')}</div>`
         + `<div class="hero-market">${esc(h.market_line || '')}</div>`
         + (h.basis_line ? `<div class="muted hero-basis">${esc(h.basis_line)}</div>` : '');
-      const holdsHtml = holds.length ? `<details class="card holds"><summary>${esc(h.holds_line)}</summary>`
-        + holds.map(t => `<div class="kv"><span class="k">${esc(t.headline)}</span><span class="v">${esc(t.instruction)}${t.sub ? ' · ' + esc(t.sub) : ''}</span></div>`).join('')
+      const holdsHtml = holds.length ? `<details class="card holds"${x.live ? ' open' : ''}><summary>${esc(h.holds_line)}</summary>`
+        + holds.map(t => `<div class="kv"><span class="k">${esc(t.headline)}</span><span class="v">${esc(t.instruction)}`
+          + `${t.live ? ' · ' + esc(t.live.text) : (t.sub ? ' · ' + esc(t.sub) : '')}</span></div>`).join('')
         + `</details>` : '';
       return {hero, setup: x.setup ? renderSetup() : '', todos: todos.map(([t, i]) => renderTodo(t, i)).join(''), holds: holdsHtml};
     }
     // 今日盘面：全市场短线视角（市场 / 涨停 / 机会），与「要做几件事」分开，点一下进入对应页面。
-    function renderPulse(m, b, o, d) {
+    function renderPulse(m, b, o, d, live) {
       const tile = (go, k, v, sub) => `<button class="pulse-tile" data-go="${go}"><span class="pulse-k">${esc(k)} ›</span>`
         + `<span class="pulse-v">${esc(v)}</span><span class="pulse-s">${esc(sub)}</span></button>`;
-      const market = confirmedFor(m, d) ? (m.data || {}) : null;
-      const board = confirmedFor(b, d) ? (b.data || {}) : null;
+      const day = live ? live.day : d;
+      const market = confirmedFor(m, day) ? (m.data || {}) : null;
+      const board = confirmedFor(b, day) ? (b.data || {}) : null;
       const plan = confirmedFor(o, d) && o.data && o.data.available !== false ? o.data : null;
       const count = (x) => x == null ? '—' : num(x);
       const tiers = (plan && plan.tier_counts) || {};
@@ -1656,25 +1788,28 @@
         market ? tile('market', '市场', market.state || '—', `涨 ${count(market.advance_count)} / 跌 ${count(market.decline_count)}`)
           : tile('market', '市场', '待确认', '这天的行情还没准备好'),
         board ? tile('board', '涨停', `${count(board.limit_up_count)} 家`,
-          `${board.emotion_cycle || '—'} · 最高 ${count((board.ladder || {}).max_height || board.leader_height)} 板`)
+          live ? `炸板 ${count(board.broken_count)} 家` : `${board.emotion_cycle || '—'} · 最高 ${count((board.ladder || {}).max_height || board.leader_height)} 板`)
           : tile('board', '涨停', '待确认', '这天的涨停数据还没准备好'),
         o === undefined ? tile('opportunities', '机会', '计算中…', '刚启动时要算几秒')
         : plan ? tile('opportunities', '机会', `A 级 ${tiers.A || 0} 只`,
           plan.can_attack ? `可进攻 · 最多新开 ${plan.max_new_positions || 0} 只` : '不进攻，先观望')
           : tile('opportunities', '机会', '待确认', o && o.ok ? '这天还没有机会结果' : '机会数据获取失败'),
       ];
-      return `<div class="pulse-head"><span>今天的盘面</span><span class="muted">全市场短线视角 · 依据 ${esc(dateTextOf(d))} 收盘</span></div>`
+      const source = live ? `市场、涨停为盘中实时 ${esc(live.quote_time || '')} · 机会依据 ${esc(dateTextOf(d))} 收盘`
+        : `全市场短线视角 · 依据 ${esc(dateTextOf(d))} 收盘`;
+      return `<div class="pulse-head"><span>今天的盘面</span><span class="muted">${source}</span></div>`
         + `<div class="pulse-tiles">${tiles.join('')}</div>`;
     }
     async function loadPulse(d) {
       if (!d) { $('td-market').innerHTML = ''; return; }
       const current = () => lastToday && lastToday.basis_date === d;
+      const live = lastToday.live || null, day = live ? live.day : d;
       const opps = apiGet(`/opportunities/plan?date=${d}`);  // 冷启动要算几秒，不挡住市场和涨停
-      const [m, b] = await Promise.all([apiGet(`/market/state?date=${d}`), apiGet(`/board/environment?date=${d}`)]);
+      const [m, b] = await Promise.all([apiGet(`/market/state?date=${day}`), apiGet(`/board/environment?date=${day}`)]);
       if (!current()) return;
-      $('td-market').innerHTML = renderPulse(m, b, undefined, d);
+      $('td-market').innerHTML = renderPulse(m, b, undefined, d, live);
       const o = await opps;
-      if (current()) $('td-market').innerHTML = renderPulse(m, b, o, d);
+      if (current()) $('td-market').innerHTML = renderPulse(m, b, o, d, live);
     }
     $('td-market').onclick = (ev) => {
       const b = ev.target && ev.target.closest ? ev.target.closest('[data-go]') : null;
@@ -1690,7 +1825,20 @@
       $('td-hero').innerHTML = view.hero;
       $('td-actions').innerHTML = view.todos;
       $('td-holds').innerHTML = view.holds;
+      scheduleTodayRefresh();
       return loadPulse(lastToday.basis_date);
+    }
+    // 盘中每 30 秒刷新一次实时价；正在填表或不在「今日」时不打断。
+    let todayTimer = null;
+    function scheduleTodayRefresh() {
+      clearTimeout(todayTimer);
+      if (!lastToday || !lastToday.live) return;
+      todayTimer = setTimeout(() => {
+        const onToday = !!document.body && document.body.dataset.tab === 'account' && currentPane === 'today';
+        const editing = Array.from(document.querySelectorAll('#td-actions .act-form') || []).some(f => !f.hidden);
+        if (onToday && !document.hidden && !editing) loadToday(); else scheduleTodayRefresh();
+      }, 30000);
+      if (todayTimer && todayTimer.unref) todayTimer.unref();
     }
     async function markAction(t, status, note) {
       return apiPost('/personal/today/mark', {basis: lastToday.basis_date, key: t.key, status, note: note || ''});
@@ -1759,20 +1907,25 @@
     function holdingLine(s) {
       const h = s.holding || {}, ex = s.exit || {};
       if (!s.holding) return s.held ? '<div class="holding-line">持有（来自旧成交记录）</div>' : '';
-      return `<div class="holding-line">成本 ${fixed(h.cost, 2)} · ${h.shares ? h.shares + ' 股' : '股数未填'} · ${dayText(h.entry_date)} 买入`
-        + (ex.stop ? ` · 止损线 ${fixed(ex.stop)}` : '') + `</div>`;
+      const d = priceDigits(s.ts_code);
+      return `<div class="holding-line">成本 ${fixed(h.cost, d)} · ${h.shares ? h.shares + ' 股' : '股数未填'} · ${dayText(h.entry_date)} 买入`
+        + (ex.stop ? ` · 止损线 ${fixed(ex.stop, d)}` : '') + `</div>`;
     }
     function stockRow(s) {
       const code = esc(s.ts_code);
-      const holdBtn = s.holding ? `<button class="btn-sm" data-wl="sold" data-code="${code}">我卖了</button>`
+      const h = s.holding || {};
+      const holdBtn = s.holding ? `<button class="btn-ghost btn-sm" data-wl="hold" data-code="${code}">修改</button><button class="btn-sm" data-wl="sold" data-code="${code}">我卖了</button>`
                                 : s.held ? '' : `<button class="btn-ghost btn-sm" data-wl="hold" data-code="${code}">我持有</button>`;
       return `<div class="stock" data-code="${code}">`
         + `<button class="stock-row" data-row="${code}"><span class="stock-name"><b>${esc(s.name || s.ts_code)}</b><span class="muted">${esc(s.fact || '')}</span></span>${chip(s.word || s.entry, s.word_level)}</button>`
         + `<div class="stock-detail" hidden>`
         + holdingLine(s)
+        + `<div class="stock-opp muted" data-opp-code="${code}"></div>`
         + `<div class="flex" style="margin:6px 0;">${holdBtn}<button class="btn-ghost btn-sm" data-check="${code}">能买吗？</button><button class="btn-danger btn-sm" data-remove="${code}">移除</button></div>`
-        + `<div class="act-form" data-wl-form="hold-${code}" hidden><span class="muted">我持有</span><input data-f="cost" inputmode="decimal" placeholder="成本价">`
-        + `<input data-f="shares" inputmode="numeric" placeholder="股数"><input data-f="date" inputmode="numeric" placeholder="买入日期 YYYYMMDD" value="${todayKey()}">`
+        + `<div class="act-form" data-wl-form="hold-${code}" hidden><span class="muted">${s.holding ? '修改持仓' : '我持有'}</span>`
+        + `<input data-f="cost" inputmode="decimal" placeholder="成本价（券商的买入均价）" aria-label="成本价" value="${esc(h.cost ?? '')}">`
+        + `<input data-f="shares" inputmode="numeric" placeholder="股数" aria-label="股数" value="${esc(h.shares ?? '')}">`
+        + `<input data-f="date" inputmode="numeric" placeholder="买入日期 YYYYMMDD" aria-label="买入日期" value="${esc(h.entry_date || todayKey())}">`
         + `<button class="btn-sm" data-wl="hold-save" data-code="${code}">保存</button></div>`
         + `<div class="act-form" data-wl-form="sold-${code}" hidden><span class="muted">我卖了</span><input data-f="price" inputmode="decimal" placeholder="成交价（可不填）">`
         + `<input data-f="date" inputmode="numeric" placeholder="日期 YYYYMMDD" value="${todayKey()}"><button class="btn-sm" data-wl="sold-save" data-code="${code}">保存</button></div>`
@@ -1788,6 +1941,19 @@
       const held = items.filter(s => s.held), watching = items.filter(s => !s.held);
       $('wl-view').innerHTML = (held.length ? `<div class="group-label">持有中</div>${held.map(stockRow).join('')}` : '')
         + (watching.length ? `<div class="group-label">观察中</div>${watching.map(stockRow).join('')}` : '');
+      if (r.data.evaluation_day) markShortTerm(r.data.evaluation_day);
+    }
+    // 机会页（短线涨停接力）和这里的波段规则是两套方法：在明细里写出机会页怎么看这只。
+    function shortTermNote(p) {
+      return p ? `机会页（短线涨停接力）：${p.tier} 级 · ${p.opportunity_type || ''} · ${p.score} 分——和你的波段规则是两套方法` : '';
+    }
+    async function markShortTerm(day) {
+      const r = await apiGet(`/opportunities/plan?date=${day}`);
+      if (!r.ok || !r.data) return;
+      const byCode = Object.fromEntries((r.data.plans || []).map(p => [p.ts_code, p]));
+      Array.from(document.querySelectorAll('#wl-view [data-opp-code]') || []).forEach(el => {
+        el.textContent = shortTermNote(byCode[el.dataset.oppCode]);
+      });
     }
     $('wl-view').onclick = async (ev) => {
       const b = ev.target && ev.target.closest ? ev.target.closest('button') : null;
@@ -1795,6 +1961,13 @@
       if (b.dataset.row) { const d = b.parentElement.querySelector('.stock-detail'); if (d) d.hidden = !d.hidden; return; }
       if (b.dataset.check) return runPretrade(b.dataset.check);
       if (b.dataset.remove) {
+        if (b.dataset.armed !== '1') {
+          b.dataset.armed = '1';
+          const label = b.textContent;
+          b.textContent = '确定移除？再点一次';
+          setTimeout(() => { if (b.dataset.armed === '1') { b.dataset.armed = ''; b.textContent = label; } }, 4000);
+          return;
+        }
         track('action:watch_remove');
         const res = await apiPost('/personal/watchlist/remove', {ts_code: b.dataset.remove});
         $('wl-result').innerHTML = res.ok ? '<span class="ok">已移除</span>' : `<span class="danger">${esc(res.error)}</span>`;

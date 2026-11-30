@@ -13,6 +13,7 @@ import pandas as pd
 
 from backend.personal.adjusted import AdjustedBarStore
 from backend.personal.executions import ExecutionStore
+from backend.personal.instruments import is_fund, price_digits
 from backend.personal.band_rules import BUY, BELOW_MA, NO_DATA, WEEKLY_FAIL, BandParams, evaluate
 from backend.personal.plans import PlanStore
 from backend.personal.real_account import RealTradeStore
@@ -86,7 +87,8 @@ def stock_status(runtime, code: str, *, as_of: Optional[str] = None, position: O
         result = {"entry": NO_DATA, "reason": "没有可用日线", "conditions": []}
     else:
         last = str(bars["trade_date"].iloc[-1])
-        result = evaluate(bars, params=params, last_week_complete=_week_complete(runtime, last), position=pos)
+        result = evaluate(bars, params=params, last_week_complete=_week_complete(runtime, last), position=pos,
+                          price_digits=price_digits(code))
         if last < as_of:
             basis.setdefault("warnings", []).append(f"最新日线为 {last}，晚于应有的 {as_of}，状态可能滞后")
     result.update(ts_code=code, evaluation_day=as_of, basis=basis)
@@ -122,7 +124,15 @@ def watchlist_status(runtime) -> dict[str, Any]:
     for entry in entries:
         status = stock_status(runtime, entry["ts_code"], as_of=as_of, position=held.get(entry["ts_code"]),
                               store=store)
-        status.update(name=entry.get("name", ""), note=entry.get("note", ""), held=entry["ts_code"] in held,
+        name = entry.get("name", "")
+        if not name:  # e.g. an ETF added by code before ETF names were known
+            try:
+                from backend.personal.stocks import resolve_stock
+
+                name = resolve_stock(runtime, entry["ts_code"])[1]
+            except ValueError:
+                name = ""
+        status.update(name=name, note=entry.get("note", ""), held=entry["ts_code"] in held,
                       holding=entry.get("holding"))
         word, level, fact = watch_word(status)
         status.update(word=word, word_level=level, fact=fact)
@@ -265,6 +275,8 @@ def limit_rate(ts_code: str, name: str = "") -> float:
         return 0.30
     if symbol.startswith(("30", "688")):
         return 0.20
+    if is_fund(ts_code):  # ETFs follow their market: STAR/ChiNext ETFs 20%, others 10%
+        return 0.20 if symbol.startswith("588") or any(k in str(name) for k in ("科创", "创业板")) else 0.10
     return 0.05 if "ST" in str(name).upper() else 0.10
 
 
@@ -286,29 +298,30 @@ def limit_checks(code: str, row: Optional[dict], meta: Any, entry_price: Any) ->
     rate = limit_rate(code, row.get("name", ""))
     final = getattr(meta, "status", None) == "final"
     out: list[tuple[str, str]] = []
-    today_up = round(pre_close * (1 + rate), 2)
+    digits = price_digits(code)
+    today_up = round(pre_close * (1 + rate), digits)
     if price >= today_up:
-        out.append(("warn", f"今日{'收于' if final else '当前封'}涨停 {today_up:.2f}，"
+        out.append(("warn", f"今日{'收于' if final else '当前封'}涨停 {_px(today_up, code)}，"
                             f"{'下一交易日可能高开或一字板，难按计划价成交' if final else '排队买入很可能无法成交'}"))
     base, label = (price, "下一交易日") if final else (pre_close, "今日")
-    up = round(base * (1 + rate), 2)
-    down = round(base * (1 - rate), 2)
+    up = round(base * (1 + rate), digits)
+    down = round(base * (1 - rate), digits)
     if entry is not None and entry > up:
-        out.append(("fail", f"买入价 {entry:.2f} 高于{label}涨停价 {up:.2f}，无法成交"))
+        out.append(("fail", f"买入价 {_px(entry, code)} 高于{label}涨停价 {_px(up, code)}，无法成交"))
     elif entry is not None and entry < down:
-        out.append(("fail", f"买入价 {entry:.2f} 低于{label}跌停价 {down:.2f}，无法成交"))
+        out.append(("fail", f"买入价 {_px(entry, code)} 低于{label}跌停价 {_px(down, code)}，无法成交"))
     return out
 
 
 # -- pre-trade check -------------------------------------------------------------
 
-def next_day_limit(close: Any, profile) -> Optional[float]:
+def next_day_limit(close: Any, profile, code: Optional[str] = None) -> Optional[float]:
     """Highest price worth paying next session: last close plus the chase limit."""
     try:
         value = float(close)
     except (TypeError, ValueError):
         return None
-    return round(value * (1 + profile.chase_limit), 2) if value > 0 else None
+    return round(value * (1 + profile.chase_limit), price_digits(code)) if value > 0 else None
 
 
 def _latest_plan(store: PlanStore, today: str) -> Optional[dict[str, Any]]:
@@ -351,7 +364,7 @@ def pretrade_check(runtime, query: dict[str, Any]) -> dict[str, Any]:
 
     # 3. sizing with real exposure and cash
     ma = status.get("ma") or {}
-    limit = next_day_limit(ma.get("close"), profile)
+    limit = next_day_limit(ma.get("close"), profile, code)
     entry_price = query.get("entry") or limit
     stop_price = query.get("stop") or ma.get("suggested_stop")
     market = {"state": query.get("market_state"), "source": "手动选择"} if query.get("market_state") \
@@ -431,10 +444,10 @@ _WEEKDAYS = "一二三四五六日"
 _REGIME_PLAIN = {"strong": "市场向好", "range": "市场震荡", "weak": "市场偏弱"}
 
 
-def _px(value: Any) -> str:
-    """Price for people: 1,486.85."""
+def _px(value: Any, code: Optional[str] = None) -> str:
+    """Price for people: 1,486.85 (an ETF keeps three decimals: 1.446)."""
     try:
-        return f"{float(value):,.2f}"
+        return f"{float(value):,.{price_digits(code)}f}"
     except (TypeError, ValueError):
         return "—"
 
@@ -505,6 +518,109 @@ def _session_info() -> dict[str, Any]:
         return {}
 
 
+_LIVE_PHASES = ("集合竞价", "开盘前", "盘中", "午间休市")
+_LIVE_STALE_SECONDS = 120
+
+
+def _live_quotes(day: Optional[str], codes) -> tuple[dict[str, dict[str, Any]], Optional[dict[str, Any]]]:
+    """Latest intraday quotes for ``codes`` from the background snapshot.
+
+    Reads the quote cache only (never waits for the vendor). Returns nothing
+    unless the snapshot is for ``day``; a stale snapshot is returned but marked.
+    """
+    try:
+        from backend.market.quote_service import get_quote_service
+
+        frame, meta = get_quote_service().get()
+    except Exception:  # noqa: BLE001
+        return {}, None
+    if (frame is None or frame.empty or not day or str(meta.quote_date or "") != str(day)
+            or meta.status not in ("ok", "stale")):
+        return {}, None
+    quotes: dict[str, dict[str, Any]] = {}
+    rows = frame[frame["ts_code"].isin(list(codes))].to_dict("records")
+    missing = sorted(set(codes) - {row["ts_code"] for row in rows})
+    if missing:  # ETFs are not in the stock snapshot: ask for them directly
+        rows += _direct_quotes(tuple(missing), str(day))
+    for row in rows:
+        values = {}
+        for key in ("price", "pct_chg", "open", "high", "low", "pre_close"):
+            value = row.get(key)
+            values[key] = None if value is None or pd.isna(value) else float(value)
+        if values["price"] and values["price"] > 0:
+            quotes[row["ts_code"]] = values
+    # A full-market refresh takes about half a minute, so only call it stale when
+    # it is clearly behind (or the last refresh failed).
+    age = meta.age_seconds
+    stale = bool(meta.error) or age is None or age > _LIVE_STALE_SECONDS
+    return quotes, {"quote_time": meta.quote_time, "age_seconds": age, "stale": stale}
+
+
+_DIRECT_TTL = 20.0
+_direct_cache: dict[tuple, tuple[float, list]] = {}
+
+
+def _fetch_direct(codes: tuple) -> tuple[pd.DataFrame, dict[str, Any]]:
+    from backend.market.snapshot import fetch_full_market_snapshot_tencent
+
+    return fetch_full_market_snapshot_tencent(list(codes))
+
+
+def _direct_quotes(codes: tuple, day: str) -> list[dict[str, Any]]:
+    """Quotes for a few codes straight from the vendor, cached for 20 seconds."""
+    import time as _time
+
+    now = _time.time()
+    hit = _direct_cache.get(codes)
+    if hit and now - hit[0] < _DIRECT_TTL:
+        return hit[1]
+    try:
+        frame, meta = _fetch_direct(codes)
+    except Exception:  # noqa: BLE001 - live prices are a convenience, never an error
+        frame, meta = pd.DataFrame(), {}
+    rows = [] if frame is None or frame.empty or str((meta or {}).get("quote_date") or day) != day \
+        else frame.to_dict("records")
+    _direct_cache[codes] = (now, rows)
+    return rows
+
+
+def live_note(action: dict[str, Any], quote: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """One plain line comparing the live price with the order of ``action``.
+
+    Intraday prices only inform; the rules still judge on the close. A price at
+    or below the stop is flagged urgent because the conditional stop order the
+    user was told to set would already have fired.
+    """
+    if not quote or not quote.get("price"):
+        return None
+    price, chg, code = float(quote["price"]), quote.get("pct_chg"), action.get("ts_code")
+    now = f"现价 {_px(price, code)}" + (f"（{chg:+.1f}%）" if chg is not None else "")
+    order = action.get("order") or {}
+    side = order.get("side")
+
+    def note(level, text, hint="", urgent=False):
+        return {"level": level, "text": text, "hint": hint, "urgent": urgent, "price": price, "pct_chg": chg}
+
+    if side == "stop" and order.get("price"):
+        stop = float(order["price"])
+        gap = price / stop - 1
+        if price <= stop:
+            return note("danger", f"{now}，已跌破止损 {_px(stop, code)}", "设了止损单应该已经卖出；没设就按规则卖", True)
+        if gap <= _NEAR_STOP:
+            return note("warn", f"{now}，离止损只差 {gap:.1%}", "止损单保持不变，不用手动卖")
+        return note("info", f"{now}，离止损还有 {gap:.0%}")
+    if side == "sell":
+        return note("danger", now, "按单卖出，不用等反弹")
+    if side == "buy" and order.get("limit"):
+        limit, opened = float(order["limit"]), quote.get("open")
+        if action.get("kind") == "buy" and opened and opened > limit:
+            return note("muted", f"开盘 {_px(opened, code)} 高于限价 {_px(limit, code)}", "按你的规则今天不买")
+        if price <= limit:
+            return note("ok", f"{now}，在限价 {_px(limit, code)} 以内", "可以按单挂限价买入")
+        return note("warn", f"{now}，高于限价 {_px(limit, code)}", "不追高，回落到限价以内再买")
+    return note("info", now)
+
+
 def today_view(runtime) -> dict[str, Any]:
     """The execution list: what to do in the next session, judged on the last close.
 
@@ -554,7 +670,8 @@ def today_view(runtime) -> dict[str, Any]:
         actions.append({"kind": kind, "level": level, "ts_code": code, "name": name or "", "title": title,
                         "detail": detail, "next_step": next_step, "check": check, "order": order,
                         "key": key, "mark": marks.get(key),
-                        "headline": headline or title, "instruction": instruction or next_step, "sub": sub})
+                        "headline": headline or title, "instruction": instruction or next_step, "sub": sub,
+                        "live": None})
 
     def size(entry, stop):
         if account["unknown_shares"]:
@@ -602,14 +719,14 @@ def today_view(runtime) -> dict[str, Any]:
             add("near_stop", "warn", code, name, f"接近离场线 {label(code, name)}",
                 f"{_day_text(basis)} 收盘 {close}，离场线 {stop}，只差 {distance:.1%}", stop_order,
                 order={"side": "stop", "price": stop, "shares": pos.get("shares")},
-                headline=short(name, code), instruction=f"止损单设在 {_px(stop)}",
+                headline=short(name, code), instruction=f"止损单设在 {_px(stop, code)}",
                 sub=(ex.get("note") or "已在止损线下方，收盘仍在线下就该卖") if distance < 0
                 else f"只差 {distance:.1%} 就会卖出")
         else:
             add("hold", "info", code, name, f"持有 {label(code, name)}",
                 f"离场线 {stop}" + (f"，距 {_day_text(basis)} 收盘 {distance:.1%}" if distance is not None else ""),
                 stop_order, order={"side": "stop", "price": stop, "shares": pos.get("shares")},
-                headline=short(name, code), instruction=f"止损单设在 {_px(stop)}",
+                headline=short(name, code), instruction=f"止损单设在 {_px(stop, code)}",
                 sub=(f"离止损还有 {distance:.0%}" if distance is not None else "")
                 + ("（刚买入）" if ex.get("fresh") else ""))
 
@@ -619,7 +736,7 @@ def today_view(runtime) -> dict[str, Any]:
             continue
         cross = (item.get("macd") or {}).get("cross") or {}
         ma = item.get("ma") or {}
-        stop, limit = ma.get("suggested_stop"), next_day_limit(ma.get("close"), profile)
+        stop, limit = ma.get("suggested_stop"), next_day_limit(ma.get("close"), profile, code)
         sized = size(limit, stop)
         in_plan = code in planned
         detail = (f"{_day_text(cross.get('date'))} 金叉放量（量比 {cross.get('volume_ratio')}）；"
@@ -630,8 +747,8 @@ def today_view(runtime) -> dict[str, Any]:
                 f"{target}限价 ≤ {limit} 买入 {sized['shares']} 股（约 {sized['value']:,.0f} 元）；"
                 f"开盘高于 {limit} 就放弃；成交后设止损条件单 ≤ {stop}", check=True,
                 order={"side": "buy", "limit": limit, "shares": sized["shares"], "stop": stop},
-                headline=f"买入 {nm}", instruction=f"挂限价 {_px(limit)} 元，买 {sized['shares']} 股",
-                sub=f"开盘高于 {_px(limit)} 就不买 · 买到后止损设 {_px(stop)}" + ("" if in_plan else " · 不在计划内"))
+                headline=f"买入 {nm}", instruction=f"挂限价 {_px(limit, code)} 元，买 {sized['shares']} 股",
+                sub=f"开盘高于 {_px(limit, code)} 就不买 · 买到后止损设 {_px(stop, code)}" + ("" if in_plan else " · 不在计划内"))
         else:
             add("buy", "warn", code, item.get("name", ""), f"买点 {label(code, item.get('name', ''))}（买不了）",
                 detail, f"按你的风控买不了：{(sized or {}).get('reason') or '缺少限价或止损价'}", check=True,
@@ -643,7 +760,7 @@ def today_view(runtime) -> dict[str, Any]:
             continue
         item = status_by_code.get(code) or {}
         ma = item.get("ma") or {}
-        entry = cand.get("entry_price") or next_day_limit(ma.get("close"), profile)
+        entry = cand.get("entry_price") or next_day_limit(ma.get("close"), profile, code)
         stop = cand.get("stop_price") or ma.get("suggested_stop")
         sized = size(entry, stop)
         shares = cand.get("shares") or (sized or {}).get("shares")
@@ -658,7 +775,7 @@ def today_view(runtime) -> dict[str, Any]:
             (f"条件满足时：限价 ≤ {entry} 买入 {shares} 股，止损 {stop}" if order
              else "条件满足时先做交易前检查"), check=True, order=order,
             headline=f"计划买入 {nm}",
-            instruction=(f"条件到了再买：限价 {_px(entry)}，{shares} 股，止损 {_px(stop)}" if order
+            instruction=(f"条件到了再买：限价 {_px(entry, code)}，{shares} 股，止损 {_px(stop, code)}" if order
                          else "条件到了再买，先点「能买吗」检查"),
             sub=f"现在：{word}" + (f" · {cand['entry_condition']}" if cand.get("entry_condition") else ""))
 
@@ -668,23 +785,24 @@ def today_view(runtime) -> dict[str, Any]:
             "持有但没填股数：总仓位、可用资金和新的买入股数都无法准确计算",
             "在观察池点「标记持有」重新保存，填上股数",
             headline=f"补填股数：{short(name, code)}", instruction="在「我的股票」里点它，补上股数")
-    if after_close and basis and basis not in dates:
-        add("reminder", "warn", "", "", "保存明日计划", "今天收盘后还没有保存计划",
-            "在「计划」里写下明日候选（最多 3 只）和每只持仓的动作",
-            headline="写明日计划", instruction="花 2 分钟写下明天想买什么、持有的怎么处理")
-    elif not dates:
-        add("reminder", "info", "", "", "还没有任何计划", "没有计划时，任何买入都属于计划外交易",
-            "收盘后在「计划」里保存第一份计划",
-            headline="写第一份计划", instruction="收盘后在「计划」里写下明天想买什么")
+    # 盘中：用实时价对照每张单子（只提醒，规则仍按收盘判断）。
+    live_meta = None
+    if phase in _LIVE_PHASES:
+        quotes, live_meta = _live_quotes(trading_day, {a["ts_code"] for a in actions if a["ts_code"]})
+        for a in actions:
+            a["live"] = live_note(a, quotes.get(a["ts_code"]))
 
-    actions.sort(key=lambda a: _ACTION_ORDER.get(a["kind"], 9))
-    if not any(a["kind"] != "hold" for a in actions):
+    def urgent(a):
+        return bool((a.get("live") or {}).get("urgent"))
+
+    actions.sort(key=lambda a: (0 if urgent(a) else 1, _ACTION_ORDER.get(a["kind"], 9)))
+    if not any(a["kind"] != "hold" or urgent(a) for a in actions):
         add("none", "info", "", "", "没有需要处理的事项", "持仓没有触发离场，观察池没有出现买点。",
             "继续按计划等待；持仓的止损条件单保持有效",
             headline="不用操作", instruction="持有的股票止损单保持不变")
 
-    todo = [a for a in actions if a["kind"] not in ("hold", "none")]
-    holds = [a for a in actions if a["kind"] == "hold"]
+    todo = [a for a in actions if a["kind"] not in ("hold", "none") or urgent(a)]
+    holds = [a for a in actions if a["kind"] == "hold" and not urgent(a)]
     room = round(profile.capital * cap - account["exposure"], 2) if cap is not None else None
     if cap is not None:
         market_line = f"{_REGIME_PLAIN.get(regime, '市场')}，最多用 {profile.capital * cap:,.0f} 元（{cap:.0%}）"
@@ -694,7 +812,9 @@ def today_view(runtime) -> dict[str, Any]:
         market_line = "市场状态还不知道，买之前先点「能买吗」检查"
     hero = {
         "day_line": (f"{next_label} · 开盘前设好就行，不用盯盘" if after_close
-                     else f"今天 {_session_label(trading_day)} · 按单执行，不用盯盘"),
+                     else f"今天 {_session_label(trading_day)} · 实时价 {live_meta['quote_time'] or '—'}"
+                     + ("（行情超过 2 分钟没更新，价格仅供参考）" if live_meta["stale"] else "（自动更新）")
+                     if live_meta else f"今天 {_session_label(trading_day)} · 按单执行"),
         "headline": f"要做 {len(todo)} 件事" if todo else "不用操作",
         "market_line": market_line,
         "holds_line": f"其余 {len(holds)} 只持有中，止损单都已设好" if holds else "",
@@ -718,6 +838,7 @@ def today_view(runtime) -> dict[str, Any]:
                    "watch": len(watch["items"])},
         "chase_limit": profile.chase_limit,
         "hero": hero, "setup": not watch["items"] and not account["positions"],
+        "live": {**live_meta, "day": trading_day} if live_meta else None,
         "actions": actions,
         "note": "只依据你自己的规则和记录列出待办，不构成买卖建议；条件单由你在券商 App 设置。",
     }

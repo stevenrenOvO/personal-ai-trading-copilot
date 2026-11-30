@@ -44,7 +44,16 @@ def offline_market_services(tmp_path_factory):
         return pd.DataFrame(), {"source": "test", "fetched_at": "", "rows": 0}
 
     set_quote_service(QuoteService(db_path=base / "quotes.db", fetcher=empty_fetch))
+    import backend.personal.service as personal_service
+    from backend.personal.etf_list import set_fetcher
+
+    set_fetcher(lambda: [])  # no ETF list download in tests
+    direct = personal_service._fetch_direct
+    personal_service._fetch_direct = lambda codes: (pd.DataFrame(), {})
+    personal_service._direct_cache.clear()
     yield
+    set_fetcher(None)
+    personal_service._fetch_direct = direct
     set_trading_session(None)
     set_quote_service(None)
 

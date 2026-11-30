@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.data.atomic import atomic_write, file_lock
+from backend.personal.instruments import fix_exchange
 
 WATCHLIST_LIMIT = 10
 _TS_CODE_RE = re.compile(r"\d{6}\.(SH|SZ|BJ)")
@@ -26,7 +27,7 @@ def _normalize_code(value: Any) -> str:
     code = value.strip().upper()
     if not _TS_CODE_RE.fullmatch(code):
         raise ValueError("请填写有效股票代码，如 000001.SZ")
-    return code
+    return fix_exchange(code)
 
 
 def _clean_text(name: str, value: Any, limit: int) -> str:
@@ -55,6 +56,9 @@ class WatchlistStore:
         data = json.loads(self.path.read_text(encoding="utf-8"))
         items = data.get("items") if isinstance(data, dict) else None
         closed = data.get("closed", []) if isinstance(data, dict) else None
+        for entry in (items or []) + (closed or []) if isinstance(items, list) and isinstance(closed, list) else []:
+            if isinstance(entry, dict) and isinstance(entry.get("ts_code"), str):
+                entry["ts_code"] = fix_exchange(entry["ts_code"])  # 1.2.3 saved 588870 as .SZ
         if not isinstance(items, list) or not isinstance(closed, list):
             raise ValueError("观察池文件格式错误")
         return {"items": items, "closed": closed}

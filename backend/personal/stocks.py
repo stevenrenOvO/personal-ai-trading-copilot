@@ -10,25 +10,36 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import pandas as pd
+
+from backend.personal.etf_list import etf_list
+from backend.personal.instruments import exchange_for
+
 _CODE = re.compile(r"(\d{6})(?:\.(SH|SZ|BJ))?")
 
 
 def _basic(runtime: Any):
+    """Stocks from the local list plus ETFs (see ``etf_list``)."""
+    frames = []
     try:
         frame = runtime.provider.stock_basic()
     except Exception:  # noqa: BLE001
+        frame = None
+    if frame is not None and not frame.empty and "name" in frame and "ts_code" in frame:
+        frames.append(frame[["ts_code", "name"]])
+    root = getattr(runtime, "root", None)
+    if root is not None:
+        etfs = etf_list(root)
+        if not etfs.empty:
+            frames.append(etfs[["ts_code", "name"]])
+    if not frames:
         return None
-    if frame is None or frame.empty or "name" not in frame or "ts_code" not in frame:
-        return None
-    return frame[["ts_code", "name"]].dropna().astype(str)
+    merged = pd.concat(frames, ignore_index=True).dropna().astype(str)
+    return merged.drop_duplicates("ts_code").reset_index(drop=True)
 
 
 def _suffix(symbol: str) -> str:
-    if symbol.startswith(("60", "68", "90")):
-        return "SH"
-    if symbol.startswith(("43", "83", "87", "88", "92")):
-        return "BJ"
-    return "SZ"
+    return exchange_for(symbol)
 
 
 def search_stocks(runtime: Any, query: Any, limit: int = 10) -> list[dict[str, str]]:

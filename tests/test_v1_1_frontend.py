@@ -32,6 +32,8 @@ import pytest
     "today_render",
     "watchlist_add_by_name",
     "compact_date_face",
+    "market_summary_render",
+    "opportunity_rows",
 ])
 def test_dashboard_interactions(scenario):
     node = shutil.which("node")

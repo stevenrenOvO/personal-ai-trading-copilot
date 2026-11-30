@@ -452,6 +452,10 @@ async function daily_loop_render() {
   assert.match(wl, /chip chip-muted">安全/);
   assert.match(wl, /成本 43.00 · 100 股 · 2026-11-13 买入 · 止损线 40.10/);
   assert.match(wl, /data-wl="sold" data-code="600036.SH">我卖了/);
+  assert.match(wl, /data-wl="hold" data-code="600036.SH">修改/);
+  assert.match(wl, /修改持仓<\/span><input data-f="cost"[^>]*value="43">/);
+  assert.match(wl, /data-f="shares"[^>]*value="100">/);
+  assert.match(wl, /data-f="date"[^>]*value="20261113">/);
   assert.doesNotMatch(wl, /观察中/);
   assert.match(e.get('pl-saved').innerHTML, /第 2 版/);
   assert.match(e.get('pl-form').innerHTML, /value="中国平安 601318.SH"/);
@@ -507,6 +511,87 @@ async function today_render() {
   page.setFetch(() => response({status:'error', detail:'服务暂时无法完成请求'}, 500));
   await page.run("loadToday()");
   assert.match(e.get('td-hero').innerHTML, /数据获取失败/);
+  // 盘中：每张单子下面一行实时价；跌破止损的持仓提到最前面当作要做的事。
+  const live = {quote_time:'13:44:42', age_seconds:20, stale:false, day:'20261119'};
+  const urgent = {...TODAY.actions[2], live:{level:'danger', text:'现价 39.80（-6.0%），已跌破止损 40.10',
+    hint:'设了止损单应该已经卖出；没设就按规则卖', urgent:true}};
+  const buy = {...TODAY.actions[1], live:{level:'warn', text:'现价 1,490.00（+0.5%），高于限价 1,483.25', hint:'不追高，回落到限价以内再买', urgent:false}};
+  page.setFetch(url => url === '/personal/today' ? wrapped({...TODAY, live, actions:[urgent, TODAY.actions[0], buy]})
+    : url.includes('20261119') ? response({status:'ok', meta:{status:'ok', as_of:'20261119', quote_time:'13:44:42'},
+      data:{date:'20261119', state:'强势', advance_count:4215, decline_count:854, limit_up_count:136, broken_count:87}})
+    : dailyLoopReply(url));
+  await page.run("loadToday()");
+  for (let i = 0; i < 5; i++) await flush();
+  const acts = e.get('td-actions').innerHTML;
+  assert.ok(acts.indexOf('招商银行') < acts.indexOf('平安银行'), 'a broken stop comes first');
+  assert.match(acts, /chip chip-danger">该卖了<\/span><\/div><div class="todo-main">止损单设在 40.10/);
+  assert.match(acts, /todo-live lv-danger">现价 39.80（-6.0%），已跌破止损 40.10 · 设了止损单应该已经卖出/);
+  assert.match(acts, /todo-live lv-warn">现价 1,490.00（\+0.5%），高于限价 1,483.25 · 不追高/);
+  assert.match(acts, /data-act="sold">已卖出/);
+  assert.equal(e.get('td-holds').innerHTML, '', 'no quiet holdings left');
+  assert.match(e.get('td-market').innerHTML, /市场、涨停为盘中实时 13:44:42 · 机会依据 2026-11-18 收盘/);
+  assert.match(e.get('td-market').innerHTML, /pulse-v">强势<\/span><span class="pulse-s">涨 4,215 \/ 跌 854/);
+  assert.match(e.get('td-market').innerHTML, /炸板 87 家/);
+}
+
+async function market_summary_render() {
+  const page = makePage(); const {elements:e} = page;
+  e.get('date').value = '20261127';
+  await page.run("latestDateInfo = {phase:'盘中', snapshot_date:'20261130'}; currentSessionDay = '20261130';"
+    + " latestCompleteDate = '20261127'; dateAvailability = {'20261126':{complete:true}, '20261127':{complete:true}};");
+  const requested = [];
+  page.setFetch(url => {
+    requested.push(url);
+    if (url === '/market/state?date=20261130') return response({status:'ok', meta:{status:'ok', as_of:'20261130', quote_time:'13:44:42'},
+      data:{date:'20261130', state:'强势', advance_count:4215, decline_count:854, flat_count:100, limit_up_count:136, limit_down_count:5, broken_count:87}});
+    if (url === '/market/state?date=20261127') return response({status:'ok', meta:{status:'ok', as_of:'20261127'},
+      data:{date:'20261127', state:'亢奋', advance_count:5012, decline_count:182, flat_count:13, limit_up_count:433, limit_down_count:1, broken_count:67}});
+    throw new Error('Unstubbed ' + url);
+  });
+  await page.run("loadMarketSummary('20261127')");
+  const html = e.get('market-summary').innerHTML;
+  assert.deepEqual(requested, ['/market/state?date=20261130', '/market/state?date=20261127'], 'live today vs the last close');
+  assert.match(html, /盘中实时 13:44:42（刷新页面更新） · 对比 2026-11-27 收盘/);
+  assert.match(html, /hero-title">强势<\/div><div class="hero-market">普涨，炸板偏多，追涨要小心/);
+  assert.match(html, /上涨家数<\/span><span class="pulse-v">4,215<\/span><span class="pulse-s">比前一天 <span class="delta-down">-797/);
+  assert.match(html, /涨停<\/span><span class="pulse-v">136/);
+  assert.match(html, /炸板率<\/span><span class="pulse-v">39%<\/span><span class="pulse-s">比前一天 <span class="delta-up">\+26 个点/);
+  // 收盘后看所选日，并和前一个交易日比。
+  await page.run("latestDateInfo = {phase:'盘后', snapshot_date:'20261127'};");
+  requested.length = 0;
+  page.setFetch(url => { requested.push(url); return response({status:'ok', meta:{status:'ok', as_of:url.slice(-8)},
+    data:{date:url.slice(-8), state:'震荡', advance_count:2000, decline_count:3000, limit_up_count:50, limit_down_count:20, broken_count:10}}); });
+  await page.run("loadMarketSummary('20261127')");
+  assert.deepEqual(requested, ['/market/state?date=20261127', '/market/state?date=20261126']);
+  assert.match(e.get('market-summary').innerHTML, /2026-11-27 收盘 · 对比 2026-11-26 收盘/);
+  assert.match(e.get('market-summary').innerHTML, /多数股票下跌/);
+}
+
+async function opportunity_rows() {
+  const page = makePage(); const {elements:e} = page;
+  const mk = (i, tier) => ({ts_code:`60000${i}.SH`, name:`股票${i}`, tier, rank:i, score:90 - i, opportunity_type:'连板接力',
+    board_height:2, role:'龙头候选', sector:'C39计算机、通信和其他电子设备制造业', state:'可执行', reasons:['理由'],
+    score_breakdown:{blocks:[{name:'环境', points:17, max_points:20, items:[]}], risk_deduction:5, risk_items:[]}, trigger:[], invalidation:[], position:{}});
+  const plans = [...Array.from({length:12}, (_, i) => mk(i, i < 3 ? 'A' : 'B')), mk(20, 'C')];
+  page.setFetch(url => url === '/personal/watchlist/status'
+    ? wrapped({items:[{ts_code:'600000.SH', name:'股票0', word:'等待', fact:'趋势不对，先不看'}]})
+    : response({status:'ok', meta:{status:'ok', as_of:'20261127'}, data:{date:'20261127', stage:'高潮', can_attack:true,
+    max_new_positions:1, total_exposure_cap:0.5, tier_counts:{A:3, B:9, C:1}, attack_note:'可进攻', plans}}));
+  e.get('date').value = '20261127';
+  await page.run("loadOpps('20261127')");
+  for (let i = 0; i < 3; i++) await flush();
+  const scope = e.get('opps-scope').innerHTML, grid = e.get('opps-grid').innerHTML;
+  assert.match(scope, /hero-title">可以进攻<\/div><div class="hero-market">情绪阶段「高潮」 · 最多新开 1 只 · 总仓位上限 50%/);
+  assert.match(scope, /A 级 3 只 · B 级 9 只 · C 级 1 只/);
+  assert.equal((grid.match(/data-opp="top:/g) || []).length, 10, 'first 10 only');
+  assert.match(grid, /显示全部 12 只/);
+  assert.match(grid, /<b>股票0<\/b><span class="muted">连板接力 · 2 板 · 龙头候选 · 计算机、通信和其他电子设备制造业 · 可执行/);
+  assert.match(grid, /chip chip-ok">A 级/);
+  assert.match(grid, /C 级（低优先级 \/ 环境不允许）1 只/);
+  assert.doesNotMatch(grid, /排序分拆解/, 'details render only when a row is opened');
+  assert.match(grid, /<span class="mine">我的股票 · 波段规则：等待（趋势不对，先不看）<\/span>/);
+  assert.equal((grid.match(/class="mine"/g) || []).length, 1, 'only stocks in my list are marked');
+  assert.match(scope, /这里是<b>短线涨停接力<\/b>/);
 }
 
 async function pretrade_render() {
@@ -577,7 +662,8 @@ async function compact_date_face() {
 }
 
 const scenarios = {decision_fields, decision_retry, stale_date, audit_failure, failure_status, date_selection_during_refresh, refresh_waits_for_view, unconfirmed_market, health_without_samples, available_dates, dashboard_basis, refresh_new_complete_day, analysis_coverage_labels, structured_ai_results, structured_ai_empty_and_stale, readiness_index_and_demo_labels, unknown_ai_trade_permission, personal_profile_save,
-  daily_loop_render, pretrade_render, plan_submit, today_render, watchlist_add_by_name, compact_date_face};
+  daily_loop_render, pretrade_render, plan_submit, today_render, watchlist_add_by_name, compact_date_face,
+  market_summary_render, opportunity_rows};
 const scenario = scenarios[process.argv[2]];
 if (!scenario) throw new Error('Unknown frontend scenario');
 scenario().then(() => process.stdout.write('ok\n')).catch(err => {console.error(err); process.exitCode = 1;});
