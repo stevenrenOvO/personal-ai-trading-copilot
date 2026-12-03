@@ -26,7 +26,7 @@ V1.3 用近 3 年全市场历史数据验证工具里的几套方法：「我的
 | V1.1 | 交易与数据一致性、离线演示、带校验清单的发布包 | `docs/V1.1-发布说明.md`、`docs/V1.1-发布流程.md` |
 | V1.0 | 第一个版本：市场、情绪、机会、模拟盘、回测、AI 复盘 | `docs/V1.0-release-notes.md` |
 
-后续路线见 `docs/项目路线图.md`。各版本的下载附件见 GitHub 的 Releases 页面。
+下一版 V1.4 的计划见 `docs/V1.4-开发计划.md`：继续寻找能通过同一套标准的选股或择时方法（补长指数历史、机器学习选股、前向跟踪），只有通过的才在「今日」给出操作。整体路线见 `docs/项目路线图.md`。各版本的下载附件见 GitHub 的 Releases 页面。
 
 ## 快速开始
 
@@ -127,7 +127,7 @@ http://127.0.0.1:8000/
 
 ```
 backend/
-  ai/           AI 解释与 Tool-based Agent
+  ai/           AI 解释与 Tool-based Agent（读取系统数据的工具框架；大模型后端尚未接入，计划在 V1.4）
   api/          WSGI API（标准库实现）
   backtest/     回测 + A 股规则 + Walk-Forward
   board/        涨停/连板环境
@@ -143,5 +143,5 @@ backend/
   research/     V1.3 研究：历史数据、回测、条件检验、择时、结论
   risk/         风控
   sector/       板块强度
-  strategies/   策略（strong_sector_breakout 为正式第一策略，ma_cross 为 baseline）
+  strategies/   V1.0 的两套策略（strong_sector_breakout、ma_cross）；V1.1 检验收益为负，只作对照保留
 ```
