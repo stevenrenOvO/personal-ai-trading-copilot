@@ -22,7 +22,7 @@ def exchange_for(symbol: str) -> str:
 
 
 def fix_exchange(ts_code: str) -> str:
-    """Correct a fund code saved with the wrong exchange (e.g. 588870.SZ -> 588870.SH)."""
+    """Correct a fund code saved with the wrong exchange (e.g. 588000.SZ -> 588000.SH)."""
     symbol, _, exchange = str(ts_code).partition(".")
     if exchange == "SZ" and symbol.startswith(_SH_FUND):
         return f"{symbol}.SH"

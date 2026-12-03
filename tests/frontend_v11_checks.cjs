@@ -248,8 +248,9 @@ async function available_dates() {
   assert.equal(e.get('bt-end').value, '20261019');
   assert.match(e.get('date').innerHTML, /value="20261020" disabled/);
   assert.doesNotMatch(e.get('date').innerHTML, /value="20261022" disabled/);
-  assert.match(e.get('date-description').textContent, /当前交易日 2026-10-23/);
-  assert.match(e.get('date-description').textContent, /正在查看 2026-10-19/);
+  assert.match(e.get('date-description').textContent, /2026-10-19 日线覆盖 99.0% · 仍有少量缺失/);
+  assert.equal(e.get('latest-snapshot').hidden, false);
+  assert.equal(e.get('date-context').hidden, false, 'shown while a newer snapshot can be opened');
   await e.get('latest-snapshot').onclick();
   assert.equal(e.get('date').value, '20261022');
   assert.match(e.get('date-description').textContent, /日线结构待补齐/);
@@ -308,7 +309,8 @@ async function analysis_coverage_labels() {
     history_dates:[{date:'20261023',complete:true,coverage_ratio:0.998}]}) : wrapped({dates:['20261023']}));
   await page.run('initDates()');
   assert.match(e.get('date').innerHTML, /日线可分析 · 99.8%/);
-  assert.match(e.get('date-description').textContent, /覆盖 99.8% · 仍有少量缺失/);
+  assert.equal(e.get('date-description').textContent, '', 'a day with 99.8% coverage needs no banner');
+  assert.equal(e.get('date-context').hidden, true);
   assert.doesNotMatch(e.get('date').innerHTML, /日线完整/);
 }
 
@@ -357,6 +359,10 @@ async function readiness_index_and_demo_labels() {
   page.setFetch(() => response({status:'ready',version:'1.1',data_mode:'production',checks:{}}));
   await page.run('loadSystemStatus()');
   assert.equal(e.get('demo-banner').hidden, true);
+  assert.equal(e.get('system-status').hidden, true, 'nothing to report when every check is fine');
+  page.setFetch(() => response({status:'degraded',version:'1.1',checks:{history:{status:'warning',message:'历史数据待补齐'}}}));
+  await page.run('loadSystemStatus()');
+  assert.equal(e.get('system-status').hidden, false);
 }
 
 async function unknown_ai_trade_permission() {
@@ -462,6 +468,7 @@ async function daily_loop_render() {
   assert.match(e.get('pl-form').innerHTML, /<option selected>离场<\/option>/);
   assert.match(e.get('pl-form').innerHTML, /<label>招商银行<\/label>/);
   assert.doesNotMatch(wl, /<table/);
+  assert.match(wl, /class="verdict"><span class="chip chip-warn">历史验证未通过<\/span><span>这套买点挑出的股票，扣除费用后不比随便买好<\/span>/);
 }
 
 async function today_render() {
@@ -482,6 +489,8 @@ async function today_render() {
   assert.match(html, /todo-main">挂限价 1,483.25 元，买 100 股/);
   assert.match(html, /chip chip-danger">该卖了/);
   assert.match(html, /chip chip-ok">可以买/);
+  assert.equal((html.match(/class="verdict"/g) || []).length, 1, 'only the buy carries the band-rule verdict');
+  assert.match(html, /挂限价 1,483.25 元，买 100 股<\/div><div class="verdict"><span class="chip chip-warn">历史验证未通过/);
   assert.match(html, /data-act="bought"/);
   assert.match(html, /data-act="sold"/);
   assert.match(html, /data-act="why">为什么 ▸/);
@@ -565,14 +574,18 @@ async function market_summary_render() {
   assert.deepEqual(requested, ['/market/state?date=20261127', '/market/state?date=20261126']);
   assert.match(e.get('market-summary').innerHTML, /2026-11-27 收盘 · 对比 2026-11-26 收盘/);
   assert.match(e.get('market-summary').innerHTML, /多数股票下跌/);
+  assert.match(e.get('market-summary').innerHTML, /历史验证未通过<\/span><span>打分对第二天的涨跌没有预测力，只用来看盘面<\/span>/);
 }
 
 async function opportunity_rows() {
   const page = makePage(); const {elements:e} = page;
-  const mk = (i, tier) => ({ts_code:`60000${i}.SH`, name:`股票${i}`, tier, rank:i, score:90 - i, opportunity_type:'连板接力',
+  const mk = (i, tier, type = '连板接力') => ({ts_code:`60000${i}.SH`, name:`股票${i}`, tier, rank:i, score:90 - i, opportunity_type:type,
     board_height:2, role:'龙头候选', sector:'C39计算机、通信和其他电子设备制造业', state:'可执行', reasons:['理由'],
     score_breakdown:{blocks:[{name:'环境', points:17, max_points:20, items:[]}], risk_deduction:5, risk_items:[]}, trigger:[], invalidation:[], position:{}});
-  const plans = [...Array.from({length:12}, (_, i) => mk(i, i < 3 ? 'A' : 'B')), mk(20, 'C')];
+  // 4 types, 22 A/B stocks + 1 C: at most 3 per type, at most 10 in all.
+  const plans = [...Array.from({length:12}, (_, i) => mk(i, i < 3 ? 'A' : 'B')),
+    ...[30, 31, 32, 33, 34].map(i => mk(i, 'B', '首板')), mk(40, 'B', '弱转强'), mk(41, 'B', '弱转强'),
+    ...[50, 51, 52].map(i => mk(i, 'B', '分歧转一致')), mk(20, 'C')];
   page.setFetch(url => url === '/personal/watchlist/status'
     ? wrapped({items:[{ts_code:'600000.SH', name:'股票0', word:'等待', fact:'趋势不对，先不看'}]})
     : response({status:'ok', meta:{status:'ok', as_of:'20261127'}, data:{date:'20261127', stage:'高潮', can_attack:true,
@@ -583,15 +596,21 @@ async function opportunity_rows() {
   const scope = e.get('opps-scope').innerHTML, grid = e.get('opps-grid').innerHTML;
   assert.match(scope, /hero-title">可以进攻<\/div><div class="hero-market">情绪阶段「高潮」 · 最多新开 1 只 · 总仓位上限 50%/);
   assert.match(scope, /A 级 3 只 · B 级 9 只 · C 级 1 只/);
-  assert.equal((grid.match(/data-opp="top:/g) || []).length, 10, 'first 10 only');
-  assert.match(grid, /显示全部 12 只/);
+  assert.equal((grid.match(/data-opp="top:/g) || []).length, 10, 'at most 10 in all');
+  assert.match(grid, /group-label">连板接力（12 只里最靠前的 3 只）/);
+  assert.match(grid, /group-label">首板（5 只里最靠前的 3 只）/);
+  assert.match(grid, /group-label">弱转强<\/div>/);
+  assert.match(grid, /group-label">分歧转一致（3 只里最靠前的 2 只）/, 'the worst-ranked of the 11 drops out');
+  assert.doesNotMatch(grid, /股票3<\/b>|股票52<\/b>|股票20<\/b>/);
+  assert.match(grid, /其余 13 只没有列出（含 C 级 1 只）/);
+  assert.doesNotMatch(grid, /显示全部/);
   assert.match(grid, /<b>股票0<\/b><span class="muted">连板接力 · 2 板 · 龙头候选 · 计算机、通信和其他电子设备制造业 · 可执行/);
   assert.match(grid, /chip chip-ok">A 级/);
-  assert.match(grid, /C 级（低优先级 \/ 环境不允许）1 只/);
   assert.doesNotMatch(grid, /排序分拆解/, 'details render only when a row is opened');
   assert.match(grid, /<span class="mine">我的股票 · 波段规则：等待（趋势不对，先不看）<\/span>/);
+  assert.match(scope, /历史验证未通过<\/span><span>A\/B\/C 级次日买入，扣除费用后平均亏损，也不如随便买<\/span>/);
   assert.equal((grid.match(/class="mine"/g) || []).length, 1, 'only stocks in my list are marked');
-  assert.match(scope, /这里是<b>短线涨停接力<\/b>/);
+  assert.match(scope, /two-ways"><b>短线涨停接力<\/b>，和「我的股票」的波段规则是两套方法，结论可能相反。/);
 }
 
 async function pretrade_render() {

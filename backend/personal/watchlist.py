@@ -58,7 +58,7 @@ class WatchlistStore:
         closed = data.get("closed", []) if isinstance(data, dict) else None
         for entry in (items or []) + (closed or []) if isinstance(items, list) and isinstance(closed, list) else []:
             if isinstance(entry, dict) and isinstance(entry.get("ts_code"), str):
-                entry["ts_code"] = fix_exchange(entry["ts_code"])  # 1.2.3 saved 588870 as .SZ
+                entry["ts_code"] = fix_exchange(entry["ts_code"])  # 1.2.3 saved 588000 as .SZ
         if not isinstance(items, list) or not isinstance(closed, list):
             raise ValueError("观察池文件格式错误")
         return {"items": items, "closed": closed}

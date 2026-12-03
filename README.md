@@ -1,29 +1,32 @@
 # personal-ai-trading-copilot
 
-Personal AI Trading Copilot — 个人 A 股交易决策与审计系统（V1.2.4，统一发布版本 `1.2.4`，Windows 本地运行）。
+Personal AI Trading Copilot — 个人 A 股交易决策与审计系统（当前版本 V1.3，统一发布版本 `1.3`，Windows 本地运行）。
 
-V1.2.4 按盘中使用调整：「今日」盘中显示实时价格，并标出离止损、离限价还有多远，跌破止损时提到最前；持仓可以修改；市场页先给一句结论和 4 个关键数；机会页一只一行、点开看明细，并标明它是短线涨停接力、与波段规则是两套方法；支持按名称添加 ETF；导航为今日 / 我的股票 ｜ 总览 / 市场 / 机会 / 涨停 ｜ 更多。详见 `docs/V1.2.4-发布说明.md`。
+## 当前版本：V1.3
 
-V1.2.3 为界面简化：导航分为今日 / 我的股票 / 计划 与 市场 / 机会 / 涨停 / 复盘 两组；「今日」顶部一句话写明要做几件事，下面是市场、涨停、机会三格盘面摘要，每件事一句大白话；「我的股票」每只股票一个状态词（该卖了、可以买、留意、安全、等待）。详见 `docs/V1.2.3-发布说明.md`。
+V1.3 用近 3 年全市场历史数据验证工具里的几套方法：「我的股票」的波段买点、机会页的 A/B/C 级和市场打分仓位都判为「无效」，几条慢速择时规则判为「不确定」，没有方法通过；页面上用到这些方法的地方标出了「历史验证未通过」，规则本身未改。另有个股 K 线图，机会页每类最多列 3 只、一共最多 10 只。研究命令在 `backend/research/`，详见 `docs/V1.3-发布说明.md` 和 `docs/V1.3-开发计划.md`。
 
-V1.2.2 为日常可用性更新：按「每天收盘后看一次、第二天按单执行」设计——默认进入「今日 · 账户」，执行单只依据收盘价，给出可直接在券商 App 设置的限价买入与止损条件单，并可勾选执行或放弃；持仓并入观察池（只需成本价和日期）；全部输入可用股票名称；分区为今日 / 观察池 / 计划 / 设置；紧凑的交易日选择。详见 `docs/V1.2.2-发布说明.md`。
-
-V1.2.1 为稳定性补丁：观察池复权数据并发获取、次日早上补写前一天收盘快照、快照来源记录不再被覆盖、交易前检查加入涨跌停判断、前端交互测试覆盖 V1.2 页面。详见 `docs/V1.2.1-发布说明.md`。
-
-V1.2 把系统转向“个人波段交易体系的执行与审计”，在「我的账户」页形成每天可用的闭环：观察池（≤10只）→ 按个人波段规则逐只给出状态与依据 → 交易前检查（规则、可买手数、总仓位余量）→ 记录真实成交与持仓（与100万研究用模拟盘分开）→ 收盘后计划（新候选≤3只）。风控参数存于本地文件，可在页面修改；仓位按止损距离、整手和最低佣金计算。均线与MACD使用观察池股票的前复权日线。收盘后用全市场行情快照一次写入当日日线，不再逐只下载。详见 `docs/V1.2-发布说明.md` 与 `docs/V1.2-验收清单.md`。
-
-V1.1 聚焦交易与数据一致性：批次 T+1、账户原子保存与跨进程保护、成交/决策记录幂等、统一账户估值/AI、补数退避恢复、回测成交与统计修正。新增运行状态和窄屏体验，修正后的引擎已离线重算真实行情样本，详见 `docs/V1.1-release-notes.md` 和 `docs/V1.1-research-report.md`。
-
-本版修正盘前默认空白、半成品历史日期、跨日结论混用、补数缓存延迟和指数缺失。网页默认展示最近覆盖充分的日线，可切换最近行情；模拟交易继续使用真实当前交易日。详见 `docs/V1.1-数据显示修复.md`。
-
-本版同时完成跨日订单恢复、AI查询与机会计划统一、数据状态和首装流程优化；提供锁定依赖、独立离线演示和带校验清单的源码发布包。发布说明见 `docs/V1.1-发布说明.md`，后续路线见 `docs/项目路线图.md`。开发期间的修复统一纳入 `1.1`，Git标签为 `v1.1`；下载附件及发布信息以[V1.1官方发布页](https://github.com/stevenrenOvO/personal-ai-trading-copilot/releases/tag/v1.1)为准。
-
-核心闭环：
+## 日常闭环
 
 ```
-A 股行情 → 市场状态 → 情绪周期 → 强势板块 → 个股机会 → 策略信号
-→ 风控 → 模拟交易 → 决策日志 → 决策审计 → 个人交易画像 → AI 复盘
+观察池 → 按自己的规则判断状态 → 交易前检查（仓位、整手、费用）→ 记录真实成交 → 计划与复盘
+研究：全市场历史数据 → 回测与逐条检验 → 每套方法的结论（有效 / 无效 / 不确定）
 ```
+
+## 版本历史
+
+| 版本 | 主要内容 | 说明 |
+|---|---|---|
+| V1.3 | 用历史数据验证各套方法，页面标出结论；个股 K 线图；页面说明精简 | `docs/V1.3-发布说明.md`、`docs/V1.3-开发计划.md` |
+| V1.2.4 | 盘中实时价格、持仓可修改、市场页和机会页先给结论、支持 ETF | `docs/V1.2.4-发布说明.md` |
+| V1.2.3 | 界面简化：今日一句话结论、每只股票一个状态词 | `docs/V1.2.3-发布说明.md` |
+| V1.2.2 | 每日执行单：限价买入、止损条件单、勾选执行 | `docs/V1.2.2-发布说明.md` |
+| V1.2.1 | 稳定性补丁 | `docs/V1.2.1-发布说明.md` |
+| V1.2 | 个人波段交易闭环：观察池、规则状态、交易前检查、真实成交、计划 | `docs/V1.2-发布说明.md`、`docs/V1.2-验收清单.md` |
+| V1.1 | 交易与数据一致性、离线演示、带校验清单的发布包 | `docs/V1.1-发布说明.md`、`docs/V1.1-发布流程.md` |
+| V1.0 | 第一个版本：市场、情绪、机会、模拟盘、回测、AI 复盘 | `docs/V1.0-release-notes.md` |
+
+后续路线见 `docs/项目路线图.md`。各版本的下载附件见 GitHub 的 Releases 页面。
 
 ## 快速开始
 
@@ -76,7 +79,7 @@ http://127.0.0.1:8000/
 - `/data/ingest/status`
 - V1.2 我的账户：`/personal/today`（执行单） `/personal/today/mark`（POST） `/personal/stocks`（名称查找） `/personal/watchlist/hold` `/personal/watchlist/sell`（POST） `/personal/usage`（本机使用记录） `/personal/risk-profile`（GET/POST） `/personal/sizing` `/personal/watchlist`（GET/POST）
   `/personal/watchlist/remove`（POST） `/personal/watchlist/status` `/personal/pretrade`
-  `/personal/account` `/personal/trades`（GET/POST） `/personal/trades/void`（POST） `/personal/plan`（GET/POST）
+  `/personal/chart`（K 线图） `/personal/account` `/personal/trades`（GET/POST） `/personal/trades/void`（POST） `/personal/plan`（GET/POST）
 
 > 早期骨架的 `/api/*` fixture 路由（`/api/backtest`、`/api/paper/snapshot`、`/api/profile`、
 > `/api/opportunity/scan`）已在 V1.0 收尾时下线，现返回 404；它们曾以 `tests/fixtures` 的
@@ -128,13 +131,16 @@ backend/
   api/          WSGI API（标准库实现）
   backtest/     回测 + A 股规则 + Walk-Forward
   board/        涨停/连板环境
+  dashboard/    网页（单页 index.html）
   data/         数据 schema / provider / 日历 / 管线
   emotion/      情绪周期
   journal/      决策日志 / 审计
   market/       市场状态
   opportunity/  机会引擎（六级过滤）
   paper/        模拟盘
+  personal/     个人账户：观察池、波段规则、执行单、真实成交、K 线图
   profile/      个人交易画像
+  research/     V1.3 研究：历史数据、回测、条件检验、择时、结论
   risk/         风控
   sector/       板块强度
   strategies/   策略（strong_sector_breakout 为正式第一策略，ma_cross 为 baseline）

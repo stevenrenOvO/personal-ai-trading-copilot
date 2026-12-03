@@ -182,6 +182,7 @@ def dispatch(environ: dict, start_response, runtime: Runtime) -> bool:
         "POST /personal/watchlist": lambda: _post_personal_watchlist(environ, runtime),
         "POST /personal/watchlist/remove": lambda: _post_personal_watchlist_remove(environ, runtime),
         "GET /personal/watchlist/status": lambda: _personal_watchlist_status(runtime),
+        "GET /personal/chart": lambda: _personal_chart(environ, runtime),
         "GET /personal/account": lambda: _personal_account(runtime),
         "GET /personal/trades": lambda: _personal_trades(environ, runtime),
         "POST /personal/trades": lambda: _post_personal_trade(environ, runtime),
@@ -1212,6 +1213,18 @@ def _post_personal_watchlist_remove(environ, runtime: Runtime):
 def _personal_watchlist_status(runtime: Runtime):
     from backend.personal.service import watchlist_status
     return _json("200 OK", {"status": "ok", "data": watchlist_status(runtime)})
+
+
+def _personal_chart(environ, runtime: Runtime):
+    from backend.personal.service import stock_chart
+    from backend.personal.stocks import resolve_stock
+    q = _query(environ)
+    code, _ = resolve_stock(runtime, q.get("ts_code"))
+    try:
+        days = int(q.get("days") or 120)
+    except ValueError:
+        days = 120
+    return _json("200 OK", {"status": "ok", "data": stock_chart(runtime, code, days=days)})
 
 
 def _personal_account(runtime: Runtime):

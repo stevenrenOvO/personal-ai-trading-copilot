@@ -1,10 +1,10 @@
 {
   "generated_at_utc": "2026-10-22T17:44:19.276861+00:00",
-  "snapshot": "C:\\Users\\Lenovo\\Desktop\\personal-ai-trading-copilot\\data\\tmp\\v1_1-research-20261022T172440200813Z",
+  "snapshot": "data\\tmp\\v1_1-research-20261022T172440200813Z",
   "manifest": {
     "format": 1,
     "frozen_at_utc": "2026-10-22T17:24:40.686336+00:00",
-    "source": "C:\\Users\\Lenovo\\Desktop\\personal-ai-trading-copilot\\data",
+    "source": "data",
     "files": {
       "history/market_history.db": "4bc19b761faf86b31a9b94fcd0a542e295f753682320b5ab9c4c2bdee5968c44",
       "session.db": "77c840b50bc766a059902be05a30e91bc98817f74cf0b5b3c90a2572fec7ea74",
@@ -53,7 +53,7 @@
     "requirements.txt": "5a040632574fdfc622d4465ae869a5c110f34e04497b433a089994e5ffc1409e",
     "VERSION": "1575e1af4a95f12f70b4ee6a6adce8160953d93ea17dc2611b90883ccc3ad3b8"
   },
-  "code_snapshot": "C:\\Users\\Lenovo\\Desktop\\personal-ai-trading-copilot\\data\\tmp\\v1_1-research-20261022T172440200813Z\\source\\53bd66144635fd85bb1f9f9fb4ce464df0b7b1065adf396ea66196021fedb87a",
+  "code_snapshot": "data\\tmp\\v1_1-research-20261022T172440200813Z\\source\\53bd66144635fd85bb1f9f9fb4ce464df0b7b1065adf396ea66196021fedb87a",
   "engine_config": {
     "initial_cash": 1000000.0,
     "commission_rate": 0.0003,

@@ -140,6 +140,14 @@
     .stock-name { display:flex; flex-direction:column; gap:2px; min-width:0; }
     .stock-name b { font-size:15px; font-weight:650; }
     .stock-detail { padding:2px 4px 12px; }
+    .kchart { margin:8px 0 10px; }
+    .kchart svg { display:block; width:100%; height:auto; touch-action:pan-y; user-select:none; }
+    .kc-head { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px; }
+    .kc-tabs { display:flex; gap:4px; }
+    .kc-tabs button.on { color:var(--text); border-color:var(--accent); }
+    .kc-info { font-size:12px; color:var(--text-2); font-variant-numeric:tabular-nums; min-height:38px; }
+    .kc-legend { display:flex; gap:12px; flex-wrap:wrap; font-size:11px; color:var(--muted); margin-top:4px; }
+    .kc-legend i { display:inline-block; width:14px; height:0; border-top:2px solid; vertical-align:middle; margin-right:4px; }
     .add-row { display:flex; gap:8px; margin-top:12px; }
     .add-row input { flex:1; min-width:0; }
     .empty { padding:6px 0; color:var(--muted); }
@@ -157,8 +165,12 @@
     .opp-score { font-size:17px; font-weight:650; min-width:28px; text-align:right; }
     .opp-detail { padding:0 0 12px; }
     .opp-detail .card { margin:0; }
-    .opp-more { margin-top:10px; }
     .mine { font-size:12px; color:var(--warn); }
+    .fold-note { margin-top:4px; }
+    .fold-note > summary { cursor:pointer; color:var(--muted); font-size:12px; }
+    .fold-note > div { margin-top:4px; }
+    .verdict { display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; margin-top:8px; font-size:12px; color:var(--text-2); }
+    .verdict .chip { flex:none; padding:1px 8px; font-size:11px; }
     .two-ways { margin-top:8px; font-size:13px; color:var(--text-2); background:var(--panel2); border-radius:8px; padding:8px 10px; }
     .stock-opp:empty { display:none; }
     .stock-opp { font-size:12px; margin:2px 0 4px; }
@@ -263,6 +275,7 @@
   .request-result { display:block; overflow-wrap:anywhere; }
   #review-positions .card, #review-trades .card { margin-top:8px; }
   #date { max-width:100%; }
+  #date-context[hidden], #system-status[hidden] { display:none; }
   .date-context { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
   .date-context > span { flex:1 1 280px; }
   .date-context button { font-size:12px; padding:5px 10px; }
@@ -290,7 +303,6 @@
   <header>
     <div>
       <h1><span class="logo" aria-hidden="true"></span>Personal AI Trading Copilot</h1>
-      <div class="sub">个人 A 股交易决策辅助 · 数据来源可追溯 · 本地运行</div>
     </div>
     <div class="flex" style="margin-left:auto;">
       <div class="date-picker" id="date-picker">
@@ -336,7 +348,7 @@
         <div class="card" style="grid-column:1/-1;"><h3>所选交易日市场</h3><div id="d-market"><span class="muted">加载中…</span></div></div>
         <div class="card"><h3>所选交易日能否进攻？</h3><div id="d-can" class="big">—</div><div id="d-can-reason" class="muted"></div></div>
         <div class="card"><h3>当前情绪周期</h3><div id="d-emotion" class="big">—</div><div id="d-emotion-reason" class="muted"></div></div>
-        <div class="card"><h3>建议仓位</h3><div id="d-exposure" class="big">—</div></div>
+        <div class="card"><h3>建议仓位</h3><div id="d-exposure" class="big">—</div><div class="verdict"><span class="chip chip-warn">历史验证未通过</span><span>只作参考</span></div></div>
         <div class="card"><h3>涨停环境</h3><div id="d-board" class="big">—</div><div id="d-board-reason" class="muted"></div></div>
         <div class="card" style="grid-column:1/-1;"><h3>最强题材 / 板块</h3><div id="d-sectors"><span class="muted">加载中…</span></div></div>
         <div class="card" style="grid-column:1/-1;"><h3>最值得关注的机会</h3><div id="d-opps"><span class="muted">加载中…</span></div></div>
@@ -407,7 +419,7 @@
         <div id="td-market" class="pulse" aria-live="polite"></div>
         <div id="td-actions" class="todos"></div>
         <div id="td-holds"></div>
-        <div class="muted note">只依据你自己的规则和记录列出要做的事，不构成买卖建议；挂单由你在券商 App 完成。</div>
+        <div class="muted note">只按你自己的规则列出要做的事，不构成买卖建议。</div>
       </div>
       <div class="pane" id="pane-watch">
         <div class="card">
@@ -491,6 +503,15 @@
     const $ = (id) => document.getElementById(id);
     const date = () => ($('date').value || '').replace(/-/g, '');
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    // V1.3 历史验证的结论：在用到这些方法的地方用一句话写出（依据见 docs/V1.3-发布说明.md）。
+    const VERDICT = {
+      band: '这套买点挑出的股票，扣除费用后不比随便买好',
+      opps: 'A/B/C 级次日买入，扣除费用后平均亏损，也不如随便买',
+      market: '打分对第二天的涨跌没有预测力，只用来看盘面',
+    };
+    // 口径、数据来源等细节默认收起，需要时再点开。
+    const foldNote = (html) => `<details class="fold-note"><summary>数据口径</summary><div>${html}</div></details>`;
+    const verdictNote = (key) => `<div class="verdict"><span class="chip chip-warn">历史验证未通过</span><span>${esc(VERDICT[key])}</span></div>`;
     const pct = (x, d) => (x==null || x==='') ? null : (Number(x)*100).toFixed(d===undefined?1:d)+'%';
     const num = (x) => (x==null || x==='') ? null : Number(x).toLocaleString('zh-CN');
     const riskCls = (l) => l==='high'?'risk-high':(l==='low'?'risk-low':'risk-medium');
@@ -592,6 +613,7 @@
         $('system-version').textContent = 'v' + state.version;
         $('system-label').textContent = ({ready:'服务已就绪',degraded:'服务可用 · 部分数据待完善',starting:'服务启动中',error:'服务需要处理'})[state.status] || '状态待确认';
         $('system-label').className = state.status === 'ready' ? 'ok' : state.status === 'error' ? 'danger' : 'warn';
+        $('system-status').hidden = state.status === 'ready';   // 一切正常时不占位置，有问题才出现
         const names = {account:'模拟账户',history:'历史数据',quotes:'行情快照',calendar:'交易日历',ingest:'后台补数',indexes:'指数日线'};
         $('system-details').innerHTML = Object.entries(state.checks || {}).map(([key, value]) => {
           const check = typeof value === 'object' && value !== null ? value : {message:String(value)};
@@ -633,18 +655,22 @@
       return basis && basis !== d ? `所选日结构未确认；最近确认日 ${dateTextOf(basis)}`
         : '所选日结构待补齐，请查看最近可分析日';
     }
+    // 日期提示只在所选日有问题时出现：日线没补齐、只有快照、或者仍有缺失。
+    // 总览卡片只留前 3 条依据，去掉判定阈值；完整依据在各自的页面里。
+    const shortFactors = (factors) => (factors || []).slice(0, 3).map(f => String(f).replace(/（判定[^）]*）/g, '')).join('；');
     function updateDateContext() {
       const d = date(), entry = dateAvailability[d] || {};
-      const parts = [`当前交易日 ${dateTextOf(currentSessionDay) || '待确认'}${latestDateInfo.phase ? ' · ' + latestDateInfo.phase : ''}`];
-      if (d) {
-        const coverage = Number.isFinite(entry.coverage_ratio) ? ` · 覆盖 ${(entry.coverage_ratio * 100).toFixed(1)}%` : '';
-        const kind = entry.complete === true ? `日线可分析${coverage}${entry.coverage_ratio < 1 ? ' · 仍有少量缺失' : ''}` : entry.has_snapshot ? `行情快照可用，日线结构待补齐${coverage}` : `数据状态待确认${coverage}`;
-        parts.push(`正在查看 ${dateTextOf(d)}（${kind}${d !== currentSessionDay ? ' · 历史复盘' : ''}）`);
-      }
-      if (latestDateInfo.display_reason && d === latestDateInfo.date) parts.push(latestDateInfo.display_reason);
-      $('date-description').textContent = parts.join('；');
+      const day = dateTextOf(d);
+      const coverage = Number.isFinite(entry.coverage_ratio) ? `覆盖 ${(entry.coverage_ratio * 100).toFixed(1)}%` : '';
+      let text = '';
+      if (!d) text = '正在读取可用交易日…';
+      else if (entry.complete === true) text = entry.coverage_ratio < 0.995 ? `${day} 日线${coverage} · 仍有少量缺失` : '';
+      else if (entry.has_snapshot) text = `${day} 只有行情快照，日线结构待补齐`;
+      else text = `${day} 的数据还没准备好`;
+      $('date-description').textContent = text;
       $('latest-complete').hidden = !latestCompleteDate || d === latestCompleteDate;
       $('latest-snapshot').hidden = !latestDateInfo.snapshot_date || d === latestDateInfo.snapshot_date;
+      $('date-context').hidden = !text && $('latest-complete').hidden && $('latest-snapshot').hidden;
     }
     function freshness(meta) {
       if (!meta) return '';
@@ -789,18 +815,18 @@
       $('d-can').textContent = !o.ok ? '获取失败' : historicalOnly ? '所选日结构待确认' : (can ? '可以做（有上限）' : '不做 / 观望');
       $('d-can').className = 'big ' + (o.ok ? (can ? 'ok' : 'danger') : '');
       $('d-can-reason').textContent = historicalOnly ? missingDayText(o, d) : planData
-        ? `情绪阶段「${stage}」· ${planData.attack_note || ''}`
+        ? (planData.attack_note && planData.attack_note.includes(stage) ? planData.attack_note : `情绪阶段「${stage}」${planData.attack_note ? ' · ' + planData.attack_note : ''}`)
         : (m.ok ? `市场 ${market.state || '—'}（${market.score} 分），机会数据不可用` : '数据不可用');
       const emotionConfirmed = confirmedFor(e, d);
       $('d-emotion').textContent = emotionConfirmed ? (emotion.emotion_cycle || '—') : '待确认';
-      $('d-emotion-reason').textContent = emotionConfirmed ? (emotion.factors || []).join('；') : missingDayText(e, d);
+      $('d-emotion-reason').textContent = emotionConfirmed ? shortFactors(emotion.factors) : missingDayText(e, d);
       const exposure = (planData && planData.total_exposure_cap != null)
         ? planData.total_exposure_cap
         : emotion.recommended_exposure;
       $('d-exposure').textContent = historicalOnly ? '等待确认' : exposure != null ? pct(exposure, 0) : '—';
       const boardConfirmed = confirmedFor(b, d);
       $('d-board').textContent = boardConfirmed ? `${board.grade || '—'} 级` : '待确认';
-      $('d-board-reason').textContent = boardConfirmed ? (board.factors || []).join('；') : missingDayText(b, d);
+      $('d-board-reason').textContent = boardConfirmed ? shortFactors(board.factors) : missingDayText(b, d);
       $('d-sectors').innerHTML = sectors.length
         ? sectors.slice(0,3).map(x => `<div class="row"><span>${esc(x.name)}</span><span class="tag">${x.score}</span><span class="muted">核心 ${esc(x.leader_name || x.leader || '未接入')}</span></div>`).join('')
         : empty(!s.ok ? '板块数据获取失败' : !confirmedFor(s, d) ? missingDayText(s, d) : '所选日未产生板块结果');
@@ -863,7 +889,7 @@
         + stat('涨停', count(m.limit_up_count), prev ? vs + delta(m.limit_up_count, prev.limit_up_count) : '')
         + stat('跌停', count(m.limit_down_count), prev ? vs + delta(m.limit_down_count, prev.limit_down_count) : '')
         + stat('炸板率', v.brokenRate == null ? '—' : pct(v.brokenRate, 0), prev && pv ? vs + rateDelta(v.brokenRate, pv.brokenRate) : '')
-        + `</div></div>`;
+        + `</div>${verdictNote('market')}</div>`;
     }
     async function loadMarketSummary(d) {
       const live = liveMarketDay(), day = live || d;
@@ -974,29 +1000,43 @@
         </div>`;
       };
 
-      const top = plans.filter(p => p.tier !== 'C');
-      const rest = plans.filter(p => p.tier === 'C');
+      // 只列少量：每种类型最靠前的几只（A/B 级），总数也有上限；其余只给数字。
+      const groups = [];
+      for (const p of plans.filter(p => p.tier !== 'C')) {
+        let g = groups.find(g => g.type === p.opportunity_type);
+        if (!g) groups.push(g = {type: p.opportunity_type, all: 0, items: []});
+        g.all += 1;
+        if (g.items.length < OPP_PER_TYPE) g.items.push(p);
+      }
+      const keep = new Set(groups.flatMap(g => g.items).sort((a, b) => (tierOf(a) - tierOf(b)) || (a.rank - b.rank))
+        .slice(0, OPP_TOTAL));
+      groups.forEach(g => { g.items = g.items.filter(p => keep.has(p)); });
+      const shown = groups.filter(g => g.items.length);
+      const top = shown.flatMap(g => g.items);
+      const hidden = plans.length - top.length;
       const tiers = plan.tier_counts || {};
-      oppView = {top, rest, card};
+      oppView = {top, card};
       $('opps-scope').innerHTML = freshness(r.meta)
         + `<div class="card hero"><div class="muted">依据 ${esc(dateTextOf((r.meta && r.meta.as_of) || plan.date))} 收盘 · 下一交易日开盘执行</div>`
         + `<div class="hero-title">${plan.can_attack ? '可以进攻' : '不进攻，先观望'}</div>`
         + `<div class="hero-market">情绪阶段「${esc(plan.stage || '—')}」`
         + (plan.can_attack ? ` · 最多新开 ${esc(plan.max_new_positions ?? '—')} 只 · 总仓位上限 ${plan.total_exposure_cap != null ? pct(plan.total_exposure_cap, 0) : '—'}` : '')
         + `</div><div class="muted hero-basis">A 级 ${tiers.A || 0} 只 · B 级 ${tiers.B || 0} 只 · C 级 ${tiers.C || 0} 只 · 点一行看详细评分</div>`
-        + `<div class="two-ways">这里是<b>短线涨停接力</b>：只看最近几天的强势和板块热度。「我的股票」用的是你的<b>波段规则</b>，先看中期趋势。两套方法结论可能相反，例如下跌趋势里的连板反弹。</div>`
+        + `<div class="two-ways"><b>短线涨停接力</b>，和「我的股票」的波段规则是两套方法，结论可能相反。</div>`
+        + verdictNote('opps')
         + `<details><summary class="muted">说明与判定依据</summary>${head}<div class="muted" style="margin-top:6px;">A/B/C 只是优先级，不等于买入建议；`
         + `「可执行」只表示日线条件已满足，执行在下一交易日（T+1）开盘，开盘已在涨停价视为买不到——可执行 ≠ 应该买。分钟数据、竞价、封单量未接入。</div></details></div>`;
+      let i = 0;
       $('opps-grid').innerHTML = `<div class="card">`
-        + (top.length ? top.slice(0, OPP_FIRST).map((p, i) => oppRow(p, 'top', i)).join('')
-          + (top.length > OPP_FIRST ? `<div id="opp-rest"></div><button class="btn-ghost btn-sm opp-more" data-opp-more="1">显示全部 ${top.length} 只</button>` : '')
+        + (top.length ? shown.map(g => `<div class="group-label">${esc(g.type || '其他')}${g.all > g.items.length ? `（${g.all} 只里最靠前的 ${g.items.length} 只）` : ''}</div>`
+            + g.items.map(p => oppRow(p, 'top', i++)).join('')).join('')
+          + (hidden > 0 ? `<div class="muted" style="margin-top:8px;">其余 ${hidden} 只没有列出${tiers.C ? `（含 C 级 ${tiers.C} 只）` : ''}</div>` : '')
           : empty(plan.attack_note || '今日无高质量机会，建议等待'))
-        + `</div>`
-        + (rest.length ? `<details class="card fold"><summary>C 级（低优先级 / 环境不允许）${rest.length} 只</summary>${rest.map((p, i) => oppRow(p, 'rest', i)).join('')}</details>` : '');
+        + `</div>`;
     }
-    const OPP_FIRST = 10;
+    const OPP_PER_TYPE = 3, OPP_TOTAL = 10;
     let myStocks = {};
-    let oppView = {top: [], rest: [], card: () => ''};
+    let oppView = {top: [], card: () => ''};
     function oppRow(p, group, i) {
       const level = p.tier === 'A' ? 'ok' : p.tier === 'B' ? 'warn' : 'muted';
       const sector = String(p.sector || '').replace(/^[A-Z]\d+/, '');
@@ -1010,11 +1050,6 @@
     $('opps-grid').onclick = (ev) => {
       const b = ev.target && ev.target.closest ? ev.target.closest('button') : null;
       if (!b) return;
-      if (b.dataset.oppMore) {
-        $('opp-rest').innerHTML = oppView.top.slice(OPP_FIRST).map((p, i) => oppRow(p, 'top', i + OPP_FIRST)).join('');
-        b.remove();
-        return;
-      }
       if (!b.dataset.opp) return;
       const [group, i] = b.dataset.opp.split(':');
       const p = (oppView[group] || [])[Number(i)], box = b.parentElement.querySelector('.opp-detail');
@@ -1034,8 +1069,8 @@
       if (!r.ok) { $('board-grid').innerHTML = errorBox(r.error); $('board-scope').textContent = ''; return; }
       const b = r.data;
       $('board-scope').innerHTML = freshness(r.meta)
-        + '涨停/炸板为当日全市场数据；「回封」为日线口径（当日曾跌破涨停价、收盘收于涨停价），并非盘中打开后重新封板；封单量与涨停时间未接入。'
-        + (b.ladder_note ? `<br>${esc(b.ladder_note)}` : '');
+        + foldNote('涨停/炸板为当日全市场数据；「回封」为日线口径（当日曾跌破涨停价、收盘收于涨停价），并非盘中打开后重新封板；封单量与涨停时间未接入。'
+          + (b.ladder_note ? `<br>${esc(b.ladder_note)}` : ''));
       if (!confirmedFor(r, d)) {
         $('board-grid').innerHTML = empty(missingDayText(r, d));
         return;
@@ -1158,11 +1193,10 @@
           ${(i.catch_up_candidates || []).length ? ' · 补涨候选：' + i.catch_up_candidates.slice(0, 4).map(c => esc(nm(c))).join('、') : ''}
           </span></div>`).join('') || empty('无行业梯队数据'));
 
-      setScope(freshness(r.meta)
-        + '梯队口径：涨停 = 收盘价达到涨跌幅限制价（按板块规则推导：主板 10%、创业板/科创板 20%、北交所 30%、ST 5%）；连板天数按本地交易日序列计算，停牌会中断。'
+      setScope(freshness(r.meta) + foldNote('梯队口径：涨停 = 收盘价达到涨跌幅限制价（按板块规则推导：主板 10%、创业板/科创板 20%、北交所 30%、ST 5%）；连板天数按本地交易日序列计算，停牌会中断。'
         + (L.dominant_industry ? `<br>最高板所属行业：${esc(L.dominant_industry)}（结构描述，不构成买入建议）` : '')
         + `<br>${(L.notes || []).map(esc).join('；')}`
-        + `<br>未接入：${(L.unavailable || []).map(esc).join('；')}`);
+        + `<br>未接入：${(L.unavailable || []).map(esc).join('；')}`));
     }
 
     async function loadReview() {
@@ -1743,6 +1777,7 @@
       return `<div class="todo lv-${esc(t.level)}${t.mark && t.mark.status ? ' marked' : ''}" data-i="${i}">`
         + `<div class="todo-head"><span class="todo-title">${esc(t.headline || t.title)}</span>${word ? chip(word, level) : ''}</div>`
         + `<div class="todo-main">${esc(t.instruction || t.next_step)}</div>`
+        + (t.kind === 'buy' && t.level === 'ok' ? verdictNote('band') : '')
         + (t.sub ? `<div class="todo-sub">${esc(t.sub)}</div>` : '')
         + liveLine(t)
         + `<div class="todo-foot"><button class="linkish" data-act="why">为什么 ▸</button><span class="act-btns">${todoButtons(t)}</span></div>`
@@ -1921,7 +1956,8 @@
         + `<div class="stock-detail" hidden>`
         + holdingLine(s)
         + `<div class="stock-opp muted" data-opp-code="${code}"></div>`
-        + `<div class="flex" style="margin:6px 0;">${holdBtn}<button class="btn-ghost btn-sm" data-check="${code}">能买吗？</button><button class="btn-danger btn-sm" data-remove="${code}">移除</button></div>`
+        + `<div class="flex" style="margin:6px 0;">${holdBtn}<button class="btn-ghost btn-sm" data-check="${code}">能买吗？</button><button class="btn-ghost btn-sm" data-chart="${code}">K 线图</button><button class="btn-danger btn-sm" data-remove="${code}">移除</button></div>`
+        + `<div class="kchart" data-chart-box="${code}" hidden></div>`
         + `<div class="act-form" data-wl-form="hold-${code}" hidden><span class="muted">${s.holding ? '修改持仓' : '我持有'}</span>`
         + `<input data-f="cost" inputmode="decimal" placeholder="成本价（券商的买入均价）" aria-label="成本价" value="${esc(h.cost ?? '')}">`
         + `<input data-f="shares" inputmode="numeric" placeholder="股数" aria-label="股数" value="${esc(h.shares ?? '')}">`
@@ -1932,6 +1968,126 @@
         + `<details><summary class="muted">详细依据</summary><div class="muted">${esc(s.ts_code)} · 按 ${dayText((s.basis || {}).last_date || s.as_of)} 收盘</div>${conditionsList(s)}</details>`
         + `</div></div>`;
     }
+    // ---- K 线图：和状态词同一份复权日线、同一套规则（/personal/chart） ----
+    const KC = {up:'#e5534b', down:'#2fb37a', ma:'#5b9ff0', stop:'#e0a63a', dif:'#e8edf2', dea:'#e0a63a',
+                grid:'#232d3a', muted:'#7f8c9b', cost:'#b3bfcb', buy:'#e8edf2'};
+    async function loadChart(box, code, days) {
+      box.dataset.days = days;
+      if (!box.querySelector('svg')) box.innerHTML = '<span class="muted">正在加载 K 线…</span>';
+      const r = await apiGet(`/personal/chart?ts_code=${encodeURIComponent(code)}&days=${days}`);
+      if (String(box.dataset.days) !== String(days)) return;  // a newer range was asked for meanwhile
+      if (!r.ok) { box.innerHTML = errorBox(r.error); return; }
+      renderChart(box, r.data);
+    }
+    function chartInfo(x, i) {
+      const b = x.bars[i], prev = x.bars[i - 1], d = priceDigits(x.ts_code);
+      const chg = prev && prev.c ? (b.c / prev.c - 1) : null;
+      const cls = chg == null ? '' : chg > 0 ? 'danger' : chg < 0 ? 'ok' : '';
+      const m = (v) => v == null ? '—' : Number(v).toFixed(3);
+      return `<b>${dayText(b.d)}</b> 开 ${fixed(b.o, d)} 高 ${fixed(b.h, d)} 低 ${fixed(b.l, d)} 收 ${fixed(b.c, d)}`
+        + (chg == null ? '' : ` <span class="${cls}">${chg >= 0 ? '+' : ''}${(chg * 100).toFixed(2)}%</span>`)
+        + `<br>21 日线 ${fixed(b.ma21, d)} · 21 日线止损 ${fixed(b.stop, d)} · DIF ${m(b.dif)} DEA ${m(b.dea)} · 当天规则：<b>${esc(b.entry || '—')}</b>`;
+    }
+    function renderChart(box, x) {
+      const bars = x.bars || [];
+      const tabs = [60, 120, 250].map(n => `<button class="btn-ghost btn-sm${n === x.days ? ' on' : ''}" data-chart-days="${n}" data-code="${esc(x.ts_code)}">${n} 天</button>`).join('');
+      const head = `<div class="kc-head"><span class="muted">日 K（前复权）· 按 ${dayText((x.basis || {}).last_date)} 收盘</span><span class="kc-tabs">${tabs}</span></div>`;
+      if (!bars.length) { box.innerHTML = head + `<div class="muted">${esc(x.reason || '没有可用日线')}</div>`; return; }
+      const d = priceDigits(x.ts_code), hold = x.holding || null, ex = x.exit || {};
+      const W = Math.round(Math.max(320, Math.min(box.clientWidth || 640, 1100))), padL = 4, padR = 54;
+      const top = 6, H1 = 220, gap = 16, H2 = 46, H3 = 86;
+      const y2 = top + H1 + gap, y3 = y2 + H2 + gap, H = y3 + H3 + 20;
+      const n = bars.length, step = (W - padL - padR) / n, bw = Math.max(1, Math.min(9, step * 0.68));
+      const cx = (i) => padL + step * (i + 0.5);
+      const exitStop = hold && ex.stop != null ? ex.stop : null;
+      const levels = bars.flatMap(b => [b.h, b.l, b.ma21, b.stop]).concat([hold && hold.cost, exitStop]).filter(v => v != null);
+      let lo = Math.min(...levels), hi = Math.max(...levels);
+      const pad = (hi - lo) * 0.06 || hi * 0.02; lo -= pad; hi += pad;
+      const py = (v) => top + (hi - v) / (hi - lo) * H1;
+      const vmax = Math.max(...bars.map(b => b.v || 0)) || 1;
+      const vy = (v) => y2 + H2 - (v || 0) / vmax * H2;
+      const mabs = Math.max(...bars.flatMap(b => [b.dif, b.dea, b.hist]).filter(v => v != null).map(Math.abs)) || 1;
+      const my = (v) => y3 + H3 / 2 - v / mabs * (H3 / 2 - 2);
+      const path = (key, fy) => { let p = ''; bars.forEach((b, i) => { if (b[key] == null) return; p += `${p ? 'L' : 'M'}${cx(i).toFixed(1)} ${fy(b[key]).toFixed(1)}`; }); return p; };
+      const label = (y, text, color) => `<text x="${W - padR + 4}" y="${(y + 3.5).toFixed(1)}" font-size="10" fill="${color}">${esc(text)}</text>`;
+      const hline = (y, color, dash) => `<line x1="${padL}" x2="${W - padR}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${color}" stroke-width="1" stroke-dasharray="${dash}"/>`;
+      // Right-hand labels: line values first, pushed apart so they never overlap; scale numbers only where there is room.
+      const marks = [];
+      const last = bars[n - 1];
+      if (last.ma21 != null) marks.push({y: py(last.ma21), text: fixed(last.ma21, d), color: KC.ma});
+      if (exitStop != null) marks.push({y: py(exitStop), text: `止损 ${fixed(exitStop, d)}`, color: KC.stop});
+      else if (last.stop != null) marks.push({y: py(last.stop), text: `止损 ${fixed(last.stop, d)}`, color: KC.stop});
+      if (hold && hold.cost != null) marks.push({y: py(hold.cost), text: `成本 ${fixed(hold.cost, d)}`, color: KC.cost});
+      marks.sort((a, b) => a.y - b.y);
+      for (let k = 1; k < marks.length; k++) marks[k].y = Math.max(marks[k].y, marks[k - 1].y + 12);
+      for (let k = marks.length - 2; k >= 0; k--) if (marks[k + 1].y > top + H1) marks[k + 1].y = top + H1, marks[k].y = Math.min(marks[k].y, marks[k + 1].y - 12);
+      let s = '';
+      for (let k = 0; k <= 4; k++) {  // price grid
+        const v = lo + (hi - lo) * k / 4, y = py(v);
+        s += hline(y, KC.grid, '');
+        if (!marks.some(m => Math.abs(m.y - y) < 12)) s += label(y, Number(v).toFixed(d), KC.muted);
+      }
+      marks.forEach(m => { s += label(m.y, m.text, m.color); });
+      s += hline(my(0), KC.grid, '') + label(my(0), 'MACD', KC.muted) + label(y2 + 6, '成交量', KC.muted);
+      const ticks = Math.min(n, Math.max(2, Math.min(5, Math.floor((W - padL - padR) / 72))));  // ~72px per date label
+      for (let k = 0; k < ticks; k++) {
+        const i = Math.round(k * (n - 1) / Math.max(ticks - 1, 1));
+        s += `<text x="${cx(i).toFixed(1)}" y="${H - 5}" font-size="10" fill="${KC.muted}" text-anchor="${k === 0 ? 'start' : k === ticks - 1 ? 'end' : 'middle'}">${dayText(bars[i].d).slice(2)}</text>`;
+      }
+      bars.forEach((b, i) => {  // candles, volume, MACD histogram (A 股习惯：红涨绿跌)
+        const prev = bars[i - 1];
+        const up = b.c > b.o || (b.c === b.o && (!prev || b.c >= prev.c));
+        const col = up ? KC.up : KC.down, x0 = cx(i);
+        if (b.h != null && b.l != null) s += `<line x1="${x0.toFixed(1)}" x2="${x0.toFixed(1)}" y1="${py(b.h).toFixed(1)}" y2="${py(b.l).toFixed(1)}" stroke="${col}"/>`;
+        const y0 = py(Math.max(b.o, b.c)), y1 = py(Math.min(b.o, b.c));
+        s += `<rect x="${(x0 - bw / 2).toFixed(1)}" y="${y0.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, y1 - y0).toFixed(1)}" fill="${col}" stroke="${col}"/>`;
+        s += `<rect x="${(x0 - bw / 2).toFixed(1)}" y="${vy(b.v).toFixed(1)}" width="${bw.toFixed(1)}" height="${(y2 + H2 - vy(b.v)).toFixed(1)}" fill="${col}" opacity=".55"/>`;
+        if (b.hist != null) {
+          const ya = my(Math.max(b.hist, 0)), yb = my(Math.min(b.hist, 0));
+          s += `<rect x="${(x0 - bw / 4).toFixed(1)}" y="${ya.toFixed(1)}" width="${Math.max(1, bw / 2).toFixed(1)}" height="${Math.max(0.5, yb - ya).toFixed(1)}" fill="${b.hist >= 0 ? KC.up : KC.down}"/>`;
+        }
+      });
+      s += `<path d="${path('ma21', py)}" fill="none" stroke="${KC.ma}" stroke-width="1.5"/>`;
+      s += `<path d="${path('stop', py)}" fill="none" stroke="${KC.stop}" stroke-width="1" stroke-dasharray="4 3"/>`;
+      s += `<path d="${path('dif', my)}" fill="none" stroke="${KC.dif}" stroke-width="1.2"/>`;
+      s += `<path d="${path('dea', my)}" fill="none" stroke="${KC.dea}" stroke-width="1.2"/>`;
+      if (exitStop != null) s += hline(py(exitStop), KC.stop, '6 3');
+      if (hold && hold.cost != null) s += hline(py(hold.cost), KC.cost, '1 3');
+      const index = Object.fromEntries(bars.map((b, i) => [b.d, i]));
+      if (hold && index[hold.entry_date] != null) {
+        const ie = index[hold.entry_date], xe = cx(ie).toFixed(1), anchor = ie > n * 0.9 ? 'end' : 'middle';
+        s += `<line x1="${xe}" x2="${xe}" y1="${top}" y2="${top + H1}" stroke="${KC.cost}" stroke-dasharray="2 3"/><text x="${(cx(ie) - (anchor === 'end' ? 4 : 0)).toFixed(1)}" y="${top + 10}" font-size="10" fill="${KC.cost}" text-anchor="${anchor}">买入</text>`;
+      }
+      (x.buy_points || []).forEach(day => {
+        const i = index[day]; if (i == null) return;
+        const xb = cx(i), yb = py(bars[i].l) + 4;
+        s += `<path d="M${xb.toFixed(1)} ${yb.toFixed(1)}l-5 9h10z" fill="${KC.buy}"/>`;
+      });
+      s += `<line class="kc-x" x1="0" x2="0" y1="${top}" y2="${y3 + H3}" stroke="${KC.muted}" stroke-width="1" visibility="hidden"/>`;
+      s += `<rect x="${padL}" y="0" width="${W - padL - padR}" height="${H}" fill="transparent"/>`;
+      const buys = (x.buy_points || []).length;
+      const p = x.params || {};
+      const nowStop = exitStop == null ? '' : ex.trailing_mode
+        ? `<span><i style="border-color:${KC.stop};border-top-style:dashed;border-top-width:1px"></i>现在的止损 ${fixed(exitStop, d)}（盈利曾达 ${Math.round((p.profit_switch || 0.15) * 100)}%，改为自最高收盘回撤 ${Math.round((p.trailing_drawdown || 0.1) * 100)}%）</span>`
+        : `<span><i style="border-color:${KC.stop};border-top-style:dashed;border-top-width:1px"></i>现在的止损 ${fixed(exitStop, d)}（按 21 日线）</span>`;
+      const legend = `<div class="kc-legend"><span><i style="border-color:${KC.ma}"></i>21 日线</span><span><i style="border-color:${KC.stop};border-top-style:dashed"></i>21 日线止损（线下 ${Math.round((p.break_buffer || 0.01) * 100)}%）</span>`
+        + nowStop + (hold ? `<span><i style="border-color:${KC.cost};border-top-style:dotted"></i>成本</span>` : '')
+        + `<span>▲ 规则判为「买点」的第一天（图中 ${buys} 次）</span><span><i style="border-color:${KC.dif}"></i>DIF <i style="border-color:${KC.dea}"></i>DEA</span></div>`;
+      const mismatch = x.consistent === false ? `<div class="warn">· 图上最后一天的规则判断和状态词不一致，请以状态词为准并反馈</div>` : '';
+      box.innerHTML = head + `<div class="kc-info">${chartInfo(x, n - 1)}</div>`
+        + `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(x.ts_code)} 日 K 线、21 日线、止损线和 MACD">${s}</svg>`
+        + legend + `<div class="muted" style="margin-top:4px;">▲ 只是规则当时的判断</div>` + verdictNote('band')
+        + mismatch + warningsOf(x.basis);
+      const svg = box.querySelector('svg'), cross = svg.querySelector('.kc-x'), info = box.querySelector('.kc-info');
+      const show = (ev) => {
+        const r = svg.getBoundingClientRect();
+        const i = Math.max(0, Math.min(n - 1, Math.floor(((ev.clientX - r.left) * W / r.width - padL) / step)));
+        cross.setAttribute('x1', cx(i)); cross.setAttribute('x2', cx(i)); cross.setAttribute('visibility', 'visible');
+        info.innerHTML = chartInfo(x, i);
+      };
+      svg.onpointermove = show; svg.onpointerdown = show;
+      svg.onpointerleave = () => { cross.setAttribute('visibility', 'hidden'); info.innerHTML = chartInfo(x, n - 1); };
+    }
     async function loadWatchlist() {
       $('wl-view').innerHTML = '<span class="muted">正在计算…</span>';
       const r = await apiGet('/personal/watchlist/status');
@@ -1940,7 +2096,8 @@
       if (!items.length) { $('wl-view').innerHTML = '<div class="empty">还没有股票。在下面输入名称添加，最多 10 只。</div>'; return; }
       const held = items.filter(s => s.held), watching = items.filter(s => !s.held);
       $('wl-view').innerHTML = (held.length ? `<div class="group-label">持有中</div>${held.map(stockRow).join('')}` : '')
-        + (watching.length ? `<div class="group-label">观察中</div>${watching.map(stockRow).join('')}` : '');
+        + (watching.length ? `<div class="group-label">观察中</div>${watching.map(stockRow).join('')}` : '')
+        + verdictNote('band');
       if (r.data.evaluation_day) markShortTerm(r.data.evaluation_day);
     }
     // 机会页（短线涨停接力）和这里的波段规则是两套方法：在明细里写出机会页怎么看这只。
@@ -1960,6 +2117,15 @@
       if (!b) return;
       if (b.dataset.row) { const d = b.parentElement.querySelector('.stock-detail'); if (d) d.hidden = !d.hidden; return; }
       if (b.dataset.check) return runPretrade(b.dataset.check);
+      if (b.dataset.chart || b.dataset.chartDays) {
+        const code = b.dataset.chart || b.dataset.code;
+        const box = $('wl-view').querySelector(`[data-chart-box="${code}"]`);
+        if (!box) return;
+        if (b.dataset.chartDays) return loadChart(box, code, Number(b.dataset.chartDays));
+        box.hidden = !box.hidden;
+        if (!box.hidden && !box.dataset.days) { track('action:chart'); loadChart(box, code, 120); }
+        return;
+      }
       if (b.dataset.remove) {
         if (b.dataset.armed !== '1') {
           b.dataset.armed = '1';

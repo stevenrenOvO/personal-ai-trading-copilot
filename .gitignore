@@ -237,6 +237,8 @@ data/backtest/
 data/demo/
 # V1.2 personal account: real trades, plans, watchlist, risk settings
 data/personal/
+# V1.3 research history and reports (rebuilt with python -m backend.research.backfill)
+data/research/
 *.db-wal
 *.db-shm
 *.lock
@@ -244,3 +246,8 @@ server*.log
 server.pid
 server.process.json
 server-demo.process.json
+# Never publish: local market history, assistant settings, env variants
+data/history/
+.claude/
+.env.*
+!.env.example

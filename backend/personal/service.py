@@ -74,9 +74,16 @@ def _raw_close(runtime, code: str, date: Optional[str]) -> Optional[float]:
 
 def stock_status(runtime, code: str, *, as_of: Optional[str] = None, position: Optional[dict] = None,
                  store: Optional[AdjustedBarStore] = None, params: BandParams = BandParams()) -> dict[str, Any]:
+    return _status_and_bars(runtime, code, as_of=as_of, position=position, store=store, params=params)[0]
+
+
+def _status_and_bars(runtime, code: str, *, as_of: Optional[str] = None, position: Optional[dict] = None,
+                     store: Optional[AdjustedBarStore] = None,
+                     params: BandParams = BandParams()) -> tuple[dict[str, Any], pd.DataFrame]:
+    """The band-rule status and the exact bars it was computed from."""
     as_of = as_of or evaluation_day(runtime)
     if not as_of:
-        return {"ts_code": code, "entry": NO_DATA, "reason": "交易日历不可用"}
+        return {"ts_code": code, "entry": NO_DATA, "reason": "交易日历不可用"}, pd.DataFrame()
     store = store or AdjustedBarStore(runtime.root)
     bars, basis = store.bars(code, as_of, _history(runtime))
     pos = None
@@ -92,7 +99,67 @@ def stock_status(runtime, code: str, *, as_of: Optional[str] = None, position: O
         if last < as_of:
             basis.setdefault("warnings", []).append(f"最新日线为 {last}，晚于应有的 {as_of}，状态可能滞后")
     result.update(ts_code=code, evaluation_day=as_of, basis=basis)
-    return result
+    return result, bars
+
+
+CHART_DAYS = (60, 120, 250)
+
+
+def stock_chart(runtime, code: str, *, days: int = 120, as_of: Optional[str] = None,
+                store: Optional[AdjustedBarStore] = None, params: BandParams = BandParams()) -> dict[str, Any]:
+    """Daily K-line with MA21, the stop line, MACD and past buy points for one stock.
+
+    Built from the same adjusted bars and the same rule as the stock's status,
+    so the chart cannot disagree with the word shown next to the stock. Past
+    days are judged with ``daily_signals``, which is checked day by day against
+    ``evaluate`` (tests/test_band_backtest.py).
+    """
+    from backend.research.band_backtest import daily_signals  # research imports personal; keep it lazy
+
+    position = next((p for p in current_positions(runtime) if p["ts_code"] == code), None)
+    status, bars = _status_and_bars(runtime, code, as_of=as_of, position=position, store=store, params=params)
+    out: dict[str, Any] = {"ts_code": code, "evaluation_day": status.get("evaluation_day"),
+                           "entry": status.get("entry"), "basis": status.get("basis"), "exit": status.get("exit"),
+                           "stop_now": (status.get("ma") or {}).get("suggested_stop"),
+                           "params": params.to_dict(), "bars": [], "buy_points": []}
+    if bars.empty:
+        out["reason"] = status.get("reason") or "没有可用日线"
+        return out
+    frame = bars.sort_values("trade_date").reset_index(drop=True)
+    frame["trade_date"] = frame["trade_date"].astype(str)
+    digits = price_digits(code)
+    complete = None
+    last_complete = _week_complete(runtime, frame["trade_date"].iloc[-1])
+    if last_complete is not None:  # the last bar's week, as stock_status judged it
+        week = frame["trade_date"].map(lambda d: datetime.strptime(d, "%Y%m%d").isocalendar()[:2])
+        complete = (week != week.shift(-1)).to_numpy(dtype=bool, copy=True)
+        complete[-1] = last_complete
+    sig = daily_signals(frame[["trade_date", "close", "vol"]], params, price_digits=digits, week_complete=complete)
+    dea = pd.Series(sig["dif"]).ewm(span=params.macd_signal, adjust=False).mean()
+    first_buy = (sig["entry"] == BUY) & (sig["entry"].shift(1) != BUY)
+
+    def num(value, nd):
+        return None if value is None or pd.isna(value) else round(float(value), nd)
+
+    days = days if days in CHART_DAYS else 120
+    start = max(len(frame) - days, 0)
+    for i in range(start, len(frame)):
+        row = frame.iloc[i]
+        out["bars"].append({
+            "d": row["trade_date"], "o": num(row["open"], 3), "h": num(row["high"], 3), "l": num(row["low"], 3),
+            "c": num(row["close"], 3), "v": num(row["vol"], 0), "ma21": num(sig["ma21"].iloc[i], 3),
+            "stop": num(sig["stop"].iloc[i], digits), "dif": num(sig["dif"].iloc[i], 4),
+            "dea": num(dea.iloc[i], 4), "hist": num(sig["hist"].iloc[i], 4), "entry": sig["entry"].iloc[i]})
+        if first_buy.iloc[i]:
+            out["buy_points"].append(row["trade_date"])
+    # The rule's verdict for the last bar must be the one shown on the stock.
+    out["consistent"] = sig["entry"].iloc[-1] == status.get("entry")
+    if position:
+        # Cost on the adjusted scale, so the line sits where the bars are.
+        cost = (status.get("exit") or {}).get("cost_adjusted") or position.get("avg_cost")
+        out["holding"] = {"entry_date": position.get("entry_date"), "cost": cost}
+    out["days"] = days
+    return out
 
 
 def current_positions(runtime, profile=None) -> list[dict[str, Any]]:
